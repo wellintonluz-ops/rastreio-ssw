@@ -50,6 +50,7 @@
         <span id="statusWorker" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs">Worker: verificando…</span>
         <span id="statusBase" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs" title="Base compartilhada no Firebase">Base: carregando…</span>
         <span id="statusSync" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs cursor-pointer">Ocorrências SSW: —</span>
+        <span id="statusAuto" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs whitespace-nowrap" title="O rastreio público das NFs não entregues é atualizado sozinho a cada 1 hora enquanto o painel estiver aberto (só um computador faz por vez). Os botões de atualizar continuam valendo para atualizar antes.">Rastreio público: —</span>
         <button id="btnConfig" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700">⚙️ Configurações</button>
         <span id="userEmail" class="text-slate-300 hidden md:inline"></span>
         <button id="btnSair" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700">Sair</button>
@@ -842,6 +843,7 @@ auth.onAuthStateChanged(async (u) => {
     completarTransportadoras();
     sincronizarOcorrencias().then(() => preencherEmissaoCte()).then(() => cruzarVendasPendentes());
     clearInterval(window.__syncT); window.__syncT = setInterval(() => sincronizarOcorrencias(), 120000);
+    iniciarAuto();
     document.getElementById('statusSync').onclick = () => sincronizarOcorrencias(false);
     document.querySelectorAll('.aba').forEach((b) => b.onclick = () => mudarAba(b.dataset.aba));
     document.getElementById('btnIntegAtualizar').onclick = () => carregarIntegradas();
@@ -1369,20 +1371,86 @@ document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.b
 document.addEventListener('drop', (e) => { if (!usuario) return; e.preventDefault(); document.body.classList.remove('ring-4', 'ring-blue-400', 'ring-inset'); importarArquivos(e.dataTransfer.files); });
 
 /* ===================== CONSULTA ===================== */
-async function consultar(ids) {
-  if (consultando) { toast('Já existe uma consulta em andamento.'); return; }
+let consultaAuto = false, cancelarConsulta = false;
+/* --- Atualização automática do rastreio público (a cada 1 h, com o painel aberto) ---
+   Consulta as NFs não entregues que não foram consultadas nas últimas 3 h. Pula as que receberam ocorrência da
+   integração nas últimas 6 h e as emitidas há mais de 90 dias. Uma trava em rastreio_config/autoRastreio garante
+   que só um navegador faz isso por vez. */
+const AUTO_INTERVALO = 3600000, AUTO_FRESCO = 3 * 3600000, AUTO_INTEG = 6 * 3600000;
+let autoProxima = 0, autoUltima = null;
+const sessaoId = Math.random().toString(36).slice(2, 8);
+function textoAuto(extra) {
+  const t = autoUltima && autoUltima.ultima;
+  const ult = t ? (t.toDate ? t.toDate() : t.toMillis ? new Date(t.toMillis()) : null) : null;
+  const u = ult ? `atualizado em ${ult.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${horaCurta(ult)}${autoUltima.qtd ? ` (${Number(autoUltima.qtd).toLocaleString('pt-BR')} NFs, ${autoUltima.tipo === 'manual' ? 'manual' : 'automático'})` : ''}` : 'ainda não atualizado';
+  return u + (extra ? ' · ' + extra : (autoProxima ? ' · próxima ' + horaCurta(autoProxima) : ''));
+}
+// registra a última atualização do rastreio público (automática ou pelos botões), para todos os computadores
+async function registrarAtualizacaoRastreio(qtd, tipo) {
+  try { await db.collection(COL_CONFIG).doc('autoRastreio').set({ ultima: firebase.firestore.FieldValue.serverTimestamp(), qtd, tipo, porEmail: usuario.email, ate: 0 }, { merge: true }); } catch (e) { console.warn(e); }
+}
+function chipAuto(extra) { const el = document.getElementById('statusAuto'); if (el) el.textContent = 'Rastreio público: ' + textoAuto(extra); }
+const horaCurta = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+async function pegarTravaAuto() {
+  const ref = db.collection(COL_CONFIG).doc('autoRastreio');
+  try {
+    return await db.runTransaction(async (tx) => {
+      const d = await tx.get(ref); const x = d.exists ? d.data() : {};
+      const agora = Date.now();
+      if (x.ate && x.ate > agora && x.por !== usuario.email + '|' + sessaoId) return false;
+      tx.set(ref, { por: usuario.email + '|' + sessaoId, ate: agora + 50 * 60000, em: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      return true;
+    });
+  } catch (e) { console.warn('[Auto] trava', e); return false; }
+}
+async function rodarAuto() {
+  if (!baseCarregada || !usuario || consultando || gravando) { autoProxima = Date.now() + 5 * 60000; chipAuto(); return; }
+  autoProxima = Date.now() + AUTO_INTERVALO;
+  const agora = Date.now();
+  const alvo = itens.filter((i) => {
+    if (i.status === 'entregue') return false;
+    if (i.consultadoEm && agora - new Date(i.consultadoEm) < AUTO_FRESCO) return false;
+    if (temIntegracao(i) && i.ultData && agora - new Date(i.ultData) < AUTO_INTEG) return false;
+    const ref = i.dataEmissao || i.adicionadoEm || '';
+    if (ref && agora - new Date(ref) > 90 * 86400000) return false;
+    return true;
+  });
+  if (!alvo.length) { chipAuto(`em dia · próxima ${horaCurta(autoProxima)}`); return; }
+  if (!(await pegarTravaAuto())) { chipAuto(`outro computador está atualizando · próxima ${horaCurta(autoProxima)}`); return; }
+  chipAuto(`atualizando ${alvo.length.toLocaleString('pt-BR')} NFs…`);
+  await consultar(alvo.map((i) => i.id), { auto: true });
+  chipAuto();
+}
+function iniciarAuto() {
+  clearInterval(window.__autoT);
+  autoProxima = Date.now() + 2 * 60000; // primeira rodada 2 min depois de abrir
+  chipAuto();
+  // mostra a última atualização feita por qualquer computador
+  if (window.__autoUnsub) window.__autoUnsub();
+  window.__autoUnsub = db.collection(COL_CONFIG).doc('autoRastreio').onSnapshot((d) => { autoUltima = d.exists ? d.data() : null; if (!consultando) chipAuto(); }, () => {});
+  window.__autoT = setInterval(() => { if (Date.now() >= autoProxima) rodarAuto(); }, 30000);
+}
+async function consultar(ids, opcoes = {}) {
+  if (consultando && consultaAuto && !opcoes.auto) {
+    // clique manual durante a atualização automática: interrompe a automática e faz a pedida
+    cancelarConsulta = true;
+    for (let i = 0; i < 60 && consultando; i++) await new Promise((r) => setTimeout(r, 500));
+  }
+  if (consultando) { if (!opcoes.auto) toast('Já existe uma consulta em andamento.'); return; }
+  consultaAuto = !!opcoes.auto; cancelarConsulta = false;
   const alvoIds = new Set(ids);
   const alvo = itens.filter((i) => alvoIds.has(i.id));
-  if (!alvo.length) { toast('Nada para consultar.'); return; }
+  if (!alvo.length) { if (!opcoes.auto) toast('Nada para consultar.'); consultaAuto = false; return; }
   consultando = true; adiarGravacao = true;
   const prog = document.getElementById('progresso'); prog.classList.remove('hidden');
   let feitos = 0, total = alvo.length, erroGeral = null, parar = false, ultimoFlush = Date.now();
   atualizarProgresso(0, alvo.length);
+  if (opcoes.auto) document.getElementById('progTxt').dataset.auto = '1'; else delete document.getElementById('progTxt').dataset.auto;
   const lotes = [];
   for (let i = 0; i < alvo.length; i += LOTE) lotes.push(alvo.slice(i, i + LOTE));
   let prox = 0, ultimoRender = 0;
   const trabalhador = async () => {
-    while (!parar && prox < lotes.length) {
+    while (!parar && !cancelarConsulta && prox < lotes.length) {
       const lote = lotes[prox++];
       try {
         const j = await chamarWorker('/rastrear', {
@@ -1420,14 +1488,16 @@ async function consultar(ids) {
     setTimeout(() => prog.classList.add('hidden'), 800);
     if (detalheId) abrirDetalhe(detalheId);
     const semCte = alvo.filter((i) => i.status === 'sem_cte').length;
-    toast(erroGeral ? 'Consulta terminou com erros: ' + erroGeral : 'Consulta concluída.' + (semCte ? ` ${semCte} NF(s) sem emissão de CT-e (nada na integração nem no rastreio do SSW).` : ''));
+    registrarAtualizacaoRastreio(alvo.length, opcoes.auto ? 'auto' : 'manual');
+    consultaAuto = false;
+    if (!opcoes.auto) toast(erroGeral ? 'Consulta terminou com erros: ' + erroGeral : 'Consulta concluída.' + (semCte ? ` ${semCte} NF(s) sem emissão de CT-e (nada na integração nem no rastreio do SSW).` : ''));
   }
 }
 function atualizarProgresso(f, t) {
   const pct = t ? Math.round((f / t) * 100) : 0;
   document.getElementById('progBar').style.width = pct + '%';
   document.getElementById('progPct').textContent = pct + '%';
-  document.getElementById('progTxt').textContent = `Consultando na SSW… ${f} de ${t}`;
+  document.getElementById('progTxt').textContent = `${document.getElementById('progTxt').dataset.auto ? 'Atualização automática do rastreio' : 'Consultando na SSW'}… ${f} de ${t}`;
   const rp = document.getElementById('relProgTxt'); if (rp) rp.textContent = `Consultando o rastreio público das NFs que não vieram pela integração… ${f} de ${t} (${pct}%)`;
   const rb = document.getElementById('relProgBar'); if (rb) rb.style.width = pct + '%';
 }
