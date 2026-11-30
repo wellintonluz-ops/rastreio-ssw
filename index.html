@@ -50,7 +50,7 @@
         <span id="statusWorker" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs">Worker: verificando…</span>
         <span id="statusBase" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs" title="Base compartilhada no Firebase">Base: carregando…</span>
         <span id="statusSync" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs cursor-pointer">Ocorrências SSW: —</span>
-        <span id="statusAuto" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs whitespace-nowrap" title="O rastreio público de todas as NFs em aberto (não entregues) é atualizado sozinho a cada 1 hora enquanto o painel estiver aberto (só um computador faz por vez). Os botões de atualizar continuam valendo para atualizar antes.">Rastreio público: —</span>
+        <span id="statusAuto" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs whitespace-nowrap" title="O rastreio público de todas as NFs em aberto (não entregues nem devolvidas) é atualizado sozinho a cada 1 hora enquanto o painel estiver aberto (só um computador faz por vez). Os botões de atualizar continuam valendo para atualizar antes.">Rastreio público: —</span>
         <button id="btnConfig" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700">⚙️ Configurações</button>
         <span id="userEmail" class="text-slate-300 hidden md:inline"></span>
         <button id="btnSair" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700">Sair</button>
@@ -95,7 +95,7 @@
     </section>
 
     <!-- KPIs -->
-    <section id="kpis" class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3"></section>
+    <section id="kpis" class="grid grid-cols-3 md:grid-cols-5 xl:grid-cols-9 gap-3"></section>
     <section class="flex flex-wrap items-stretch gap-3">
       <div class="flex flex-col justify-center pr-1 text-xs text-slate-500 w-40" title="NFs não entregues (sem contar devoluções), pelos dias desde a última ocorrência (transportadora sem atualizar). Continuam contando também nos cards de status.">Parados sem movimentação<br><span class="text-[11px] text-slate-400">dias desde a última ocorrência</span></div>
       <div id="kpisParado" class="flex-1 grid grid-cols-3 gap-3"></div>
@@ -345,12 +345,15 @@ const LS_DADOS = 'rastreioSSW.v1.itens';
 const LS_WORKER = 'rastreioSSW.v1.worker';
 const LOTE = 12; // itens por chamada ao Worker
 
+// status que encerram a NF: entregue ao cliente ou devolvida ao remetente
+const STATUS_FINAL = new Set(['entregue', 'devolvido']);
 const STATUS = {
   entregue:       { label: 'Entregue',          cor: 'bg-emerald-100 text-emerald-800', dot: 'bg-emerald-500', ordem: 6 },
   saiu:           { label: 'Saiu p/ entrega',   cor: 'bg-blue-100 text-blue-800',       dot: 'bg-blue-500',    ordem: 3 },
   transito:       { label: 'Em trânsito',       cor: 'bg-sky-100 text-sky-800',         dot: 'bg-sky-500',     ordem: 4 },
   ocorrencia:     { label: 'Com ocorrência',    cor: 'bg-amber-100 text-amber-800',     dot: 'bg-amber-500',   ordem: 1 },
   devolucao:      { label: 'Devolução',         cor: 'bg-red-100 text-red-800',         dot: 'bg-red-500',     ordem: 0 },
+  devolvido:      { label: 'Devolvida',         cor: 'bg-rose-50 text-rose-700',        dot: 'bg-rose-400',    ordem: 7 },
   nao_localizado: { label: 'Não localizada',    cor: 'bg-slate-200 text-slate-700',     dot: 'bg-slate-400',   ordem: 2 },
   sem_cte:        { label: 'Sem emissão de CT-e', cor: 'bg-violet-100 text-violet-800', dot: 'bg-violet-500',  ordem: 2 },
   erro:           { label: 'Erro na consulta',  cor: 'bg-rose-100 text-rose-800',       dot: 'bg-rose-500',    ordem: 2 },
@@ -393,7 +396,7 @@ const LS_PERIODO = 'rastreioSSW.v2.periodo';
 const LS_PERIODO2 = 'rastreioSSW.v2.periodoEmissao'; // { p: preset, de, ate }
 let mesesPeriodo = (() => { try { const v = localStorage.getItem(LS_PERIODO); return v === null ? 3 : Number(v); } catch { return 3; } })(); // 0 = tudo
 const IMPORTAR_A_PARTIR_DE = '2026-11-01'; // importação aceita só NFs emitidas a partir desta data
-const CAMPOS_SALVOS = ['dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
+const CAMPOS_SALVOS = ['dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
   'origem', 'adicionadoEm', 'adicionadoPor', 'status', 'mensagem', 'erroApi', 'ultOcorrencia', 'ultDescricao', 'ultData', 'ultLocal',
   'ultPendencia', 'ultPendDescricao', 'ultPendData', 'ultPendLocal', 'qtdPendencias', 'recebedor', 'agendamento', 'linkComprovante',
   'primData', 'consultadoEm', 'fonte', 'qtdWS', 'cnpjTransp'];
@@ -1130,7 +1133,7 @@ async function relatorioImportacao(msg, r, arquivos, lidas) {
   renderRelatorio();
   // 2º consulta o rastreio público das que não vieram pela integração (pula as consultadas há menos de 2h)
   const limite = Date.now() - 2 * 3600000;
-  const ids = (r.detalhe || []).map((d) => itensPorId.get(d.id)).filter((it) => it && !temIntegracao(it) && it.status !== 'entregue'
+  const ids = (r.detalhe || []).map((d) => itensPorId.get(d.id)).filter((it) => it && !temIntegracao(it) && !STATUS_FINAL.has(it.status)
     && !(it.consultadoEm && new Date(it.consultadoEm).getTime() > limite && it.status !== 'pendente')).map((it) => it.id);
   if (ids.length) {
     if (consultando) toast('Já existe uma consulta em andamento; use “Consultar de novo” depois.');
@@ -1408,7 +1411,7 @@ async function rodarAuto() {
   autoProxima = Date.now() + AUTO_INTERVALO;
   const agora = Date.now();
   // todas as NFs em aberto: só as entregues ficam de fora
-  const alvo = itens.filter((i) => i.status !== 'entregue');
+  const alvo = itens.filter((i) => !STATUS_FINAL.has(i.status));
   if (!alvo.length) { chipAuto(`em dia · próxima ${horaCurta(autoProxima)}`); return; }
   if (!(await pegarTravaAuto())) { chipAuto(`outro computador está atualizando · próxima ${horaCurta(autoProxima)}`); return; }
   autoRodando = `atualizando ${alvo.length.toLocaleString('pt-BR')} NFs agora…`; chipAuto();
@@ -1532,7 +1535,7 @@ function preservarMaisRecente(it, ant) {
     // a ocorrência mais nova (da integração) é aplicada sobre o status do histórico: informativo não muda nada,
     // e depois de Entregue só devolução/estorno mudam
     const base = ['pendente', 'erro', 'sem_cte', 'nao_localizado'].includes(statusNovo) ? '' : statusNovo;
-    it.status = proximoStatus(base, { ocorrencia: ant.ultOcorrencia || '', descricao: ant.ultDescricao || '' });
+    it.status = proximoStatus(base, { ocorrencia: ant.ultOcorrencia || '', descricao: ant.ultDescricao || '' }, { dev: !!it.emDevolucao });
   }
   // só preserva a pendência anterior se, pelas regras atuais, ela ainda for pendência
   const antAindaPend = ant.ultPendencia && ehPendencia({ ocorrencia: ant.ultPendencia, descricao: ant.ultPendDescricao || '', tipo: '' });
@@ -1565,8 +1568,13 @@ function aplicarEventosWS(it, eventos) {
     const statusAntes = ['pendente', 'erro', 'sem_cte', 'nao_localizado'].includes(it.status) ? '' : it.status;
     if (!it.ultData || (e.dataISO || '') >= it.ultData) {
       it.ultOcorrencia = e.ocorrencia; it.ultDescricao = e.descricao; it.ultData = e.dataISO; it.ultLocal = '';
-      it.status = proximoStatus(statusAntes, e); it.mensagem = ''; it.erroApi = '';
-    } else if (classificar(e) === 'entregue' && statusAntes !== 'devolucao') {
+      const ctx = { dev: !!it.emDevolucao };
+      it.status = proximoStatus(statusAntes, e, ctx); it.emDevolucao = ctx.dev; it.mensagem = ''; it.erroApi = '';
+    } else if (classificar(e) === 'devolvido') {
+      it.status = 'devolvido';
+    } else if (classificar(e) === 'entregue' && (statusAntes === 'devolucao' || it.emDevolucao)) {
+      it.status = 'devolvido';
+    } else if (classificar(e) === 'entregue' && statusAntes !== 'devolucao' && statusAntes !== 'devolvido') {
       it.status = 'entregue'; // a entrega chegou depois de uma ocorrência mais nova (ex.: comprovante anexado)
     }
     if (ehPendencia(e)) {
@@ -1622,7 +1630,7 @@ function recalcular(it) {
   it.ultPendData = up ? up.dataISO : '';
   it.ultPendLocal = up ? up.local : '';
   it.qtdWS = ws.length;
-  if (ult) { it.status = statusDosEventos(eventos); it.mensagem = ''; }
+  if (ult) { it.status = statusDosEventos(eventos); it.emDevolucao = !!statusDosEventos.ultimoCtx.dev; it.mensagem = ''; }
   // nada na integração e nada no rastreio do SSW: a transportadora ainda não emitiu o CT-e desta NF
   else if (it.erroApi) { it.status = /nenhum|nao localiz|não localiz|not found/i.test(it.erroApi) ? (temIntegracao(it) ? 'nao_localizado' : 'sem_cte') : 'erro'; it.mensagem = it.erroApi; }
 }
@@ -1778,13 +1786,17 @@ function paraISO(s) {
   return s;
 }
 function ehPendencia(ev) {
-  return ['ocorrencia', 'devolucao'].includes(classificar(ev)) || /pend/i.test(ev.tipo || '');
+  const c = classificar(ev);
+  if (c === 'devolvido' || c === 'entregue' || c === 'info') return false;
+  return ['ocorrencia', 'devolucao'].includes(c) || /pend/i.test(ev.tipo || '');
 }
 function classificar(ev) {
   const t = norm(ev.ocorrencia + ' ' + ev.descricao);
   const tipo = norm(ev.tipo);
   // informativos: não mudam o status (ex.: comprovante anexado depois da entrega, previsão atualizada)
   if (/anexadocomprovante|comprovanteanexad|comprovantedeentregacomplementar|imagemdocomprovante|digitalizacaodocomprovante|previsaodeentregaatualizada|previsaoatualizada|^atualizacaodeentrega/.test(t)) return 'info';
+  // devolução CONCLUÍDA (mercadoria já voltou ao remetente): encerra a NF, como uma entrega
+  if (/ctrcdevolvido|devolvidaaoremetente|devolvidoaoremetente|devolvidaaoclientedeorigem|devolvidoaoclientedeorigem|devolucaoentregue|devolucaorealizada|devolucaoconcluida/.test(t)) return 'devolvido';
   if (/devolu|retornoaoremetente|devolvid/.test(t)) return 'devolucao';
   if (/(mercadoriaentregue|entregarealizada|entregue)/.test(t) && !/naoentregue|parcial|entregueparcial/.test(t)) return 'entregue';
   if (/naoentregue|naoefetuad|prejudicad|parcial|recus|extravi|avari|sinistr|ausente|naolocaliz|enderecoincorreto|enderecoinsuficiente|fechado|retid|bloque|reentrega|insucesso|falta|roubo|aguardando|agendamento|pendencia|impedimento|naoatendid|reclamacao|mercadoriaemanalise|indeniz|sobradevolume|sobrademercadoria|tentativadeentrega|cancelad|estorno|desconhecid|notabarrad|entregaagendad|mercadoriadevolvid|desacordo|ruralzona|zonarural|arearisco|areaderisco/.test(t) || /pendencia/.test(tipo)) return 'ocorrencia';
@@ -1794,19 +1806,27 @@ function classificar(ev) {
 
 // Status a partir da sequência de ocorrências: informativos não mudam nada, e depois de ENTREGUE
 // só uma devolução ou um estorno da baixa tiram a NF de "Entregue".
-function proximoStatus(atual, ev) {
+// ctx.dev: a NF entrou em devolução (e não houve reentrega depois); uma entrega a partir daí é a volta ao remetente
+function proximoStatus(atual, ev, ctx = {}) {
   const c = classificar(ev);
+  const tx = norm(ev.ocorrencia + ' ' + ev.descricao);
+  if (c === 'devolucao') ctx.dev = true;
+  else if (/reentrega/.test(tx)) ctx.dev = false;
   if (c === 'info') return atual || 'transito';
-  if (atual === 'entregue') {
-    if (c === 'devolucao') return 'devolucao';
+  if (c === 'devolvido') return 'devolvido';
+  // entrega depois de uma devolução em andamento = a mercadoria chegou de volta (nem sempre vem "CTRC DEVOLVIDO")
+  if ((atual === 'devolucao' || ctx.dev) && c === 'entregue') return 'devolvido';
+  if (STATUS_FINAL.has(atual)) {
+    if (atual === 'entregue' && c === 'devolucao') return 'devolucao';
     if (/estorno/.test(norm(ev.ocorrencia + ' ' + ev.descricao))) return 'ocorrencia';
-    return 'entregue';
+    return atual;
   }
   return c;
 }
 function statusDosEventos(eventos) {
-  let st = '';
-  for (const e of eventos) st = proximoStatus(st, e);
+  let st = ''; const ctx = {};
+  for (const e of eventos) st = proximoStatus(st, e, ctx);
+  statusDosEventos.ultimoCtx = ctx;
   return st || 'transito';
 }
 
@@ -1832,12 +1852,15 @@ function calcularDerivados(it) {
   it.atraso = null;
   if (it.prevPrincipal) {
     const limite = new Date(it.prevPrincipal + 'T23:59:59');
-    const ref = it.status === 'entregue' && it.ultData ? new Date(it.ultData) : new Date();
+    const ref = STATUS_FINAL.has(it.status) && it.ultData ? new Date(it.ultData) : new Date();
     const dias = Math.floor((ref - limite) / 86400000) + 1;
     it.atraso = ref > limite ? Math.max(1, dias) : 0;
   }
-  it.diasParado = it.status === 'entregue' ? null : diasDesde(it.ultData);
-  const fim = it.status === 'entregue' && it.ultData ? new Date(it.ultData) : new Date();
+  // CT-e de retorno (destinatário é o próprio Grupo TBX): entregue = devolvida
+  if (it.status === 'entregue' && /^(grupo)?tbx|tbx(industria|importacao|imp)/.test(norm(it.cliente || ''))) it.status = 'devolvido';
+  if (it.status === 'devolvido') it.atraso = null;
+  it.diasParado = STATUS_FINAL.has(it.status) ? null : diasDesde(it.ultData);
+  const fim = STATUS_FINAL.has(it.status) && it.ultData ? new Date(it.ultData) : new Date();
   it.diasTotal = it.primData ? Math.max(0, Math.floor((fim - new Date(it.primData)) / 86400000)) : null;
 }
 
@@ -1948,6 +1971,7 @@ function render() {
   const cards = [
     ['', filtrando ? 'Total no filtro' : 'Total', totalF, 'text-slate-800'],
     ['entregue', 'Entregues', cont.entregue, 'text-emerald-600'],
+    ['devolvido', 'Devolvidas', cont.devolvido, 'text-rose-600'],
     ['saiu', 'Saiu p/ entrega', cont.saiu, 'text-blue-600'],
     ['transito', 'Em trânsito', cont.transito, 'text-sky-600'],
     ['ocorrencia', 'Com ocorrência', cont.ocorrencia + cont.devolucao, 'text-amber-600'],
@@ -2177,7 +2201,7 @@ document.getElementById('btnConfirmarAdd').onclick = () => {
   document.getElementById('modalAdd').classList.add('hidden');
   if (document.getElementById('chkConsultarAgora').checked) consultar(r.ids);
 };
-document.getElementById('btnAtualizarPend').onclick = () => consultar(itens.filter((i) => i.status !== 'entregue').map((i) => i.id), { registrar: true });
+document.getElementById('btnAtualizarPend').onclick = () => consultar(itens.filter((i) => !STATUS_FINAL.has(i.status)).map((i) => i.id), { registrar: true });
 document.getElementById('btnAtualizarTodas').onclick = () => consultar(itens.map((i) => i.id), { registrar: true });
 // Seleção: marque NFs (ou todas do filtro pelo cabeçalho) e atualize só elas
 function atualizarBarraSel() {
