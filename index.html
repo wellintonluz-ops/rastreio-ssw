@@ -50,7 +50,7 @@
         <span id="statusWorker" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs">Worker: verificando…</span>
         <span id="statusBase" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs" title="Base compartilhada no Firebase">Base: carregando…</span>
         <span id="statusSync" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs cursor-pointer">Ocorrências SSW: —</span>
-        <span id="statusAuto" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs whitespace-nowrap" title="O rastreio público das NFs não entregues é atualizado sozinho a cada 1 hora enquanto o painel estiver aberto (só um computador faz por vez). Os botões de atualizar continuam valendo para atualizar antes.">Rastreio público: —</span>
+        <span id="statusAuto" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs whitespace-nowrap" title="O rastreio público de todas as NFs em aberto (não entregues) é atualizado sozinho a cada 1 hora enquanto o painel estiver aberto (só um computador faz por vez). Os botões de atualizar continuam valendo para atualizar antes.">Rastreio público: —</span>
         <button id="btnConfig" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700">⚙️ Configurações</button>
         <span id="userEmail" class="text-slate-300 hidden md:inline"></span>
         <button id="btnSair" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700">Sair</button>
@@ -1373,8 +1373,7 @@ document.addEventListener('drop', (e) => { if (!usuario) return; e.preventDefaul
 /* ===================== CONSULTA ===================== */
 let consultaAuto = false, cancelarConsulta = false;
 /* --- Atualização automática do rastreio público (a cada 1 h, com o painel aberto) ---
-   Consulta as NFs não entregues que não foram consultadas nas últimas 3 h. Pula as que receberam ocorrência da
-   integração nas últimas 6 h e as emitidas há mais de 90 dias. Uma trava em rastreio_config/autoRastreio garante
+   Consulta todas as NFs em aberto (só as entregues ficam de fora). Uma trava em rastreio_config/autoRastreio garante
    que só um navegador faz isso por vez. */
 const AUTO_INTERVALO = 3600000, AUTO_FRESCO = 3 * 3600000, AUTO_INTEG = 6 * 3600000;
 let autoProxima = 0, autoUltima = null, autoRodando = '';
@@ -1408,16 +1407,8 @@ async function rodarAuto() {
   if (!baseCarregada || !usuario || consultando || gravando) { autoProxima = Date.now() + 5 * 60000; chipAuto(); return; }
   autoProxima = Date.now() + AUTO_INTERVALO;
   const agora = Date.now();
-  const alvo = itens.filter((i) => {
-    if (i.status === 'entregue') return false;
-    if (i.consultadoEm && agora - new Date(i.consultadoEm) < AUTO_FRESCO) return false;
-    if (temIntegracao(i) && i.ultData && agora - new Date(i.ultData) < AUTO_INTEG) return false;
-    const ref = i.dataEmissao || i.adicionadoEm || '';
-    if (ref && agora - new Date(ref) > 90 * 86400000) return false;
-    // sem CT-e: só insiste nas emitidas há até 15 dias (transportadora fora do SSW nunca aparece)
-    if (i.status === 'sem_cte' && ref && agora - new Date(ref) > 15 * 86400000) return false;
-    return true;
-  });
+  // todas as NFs em aberto: só as entregues ficam de fora
+  const alvo = itens.filter((i) => i.status !== 'entregue');
   if (!alvo.length) { chipAuto(`em dia · próxima ${horaCurta(autoProxima)}`); return; }
   if (!(await pegarTravaAuto())) { chipAuto(`outro computador está atualizando · próxima ${horaCurta(autoProxima)}`); return; }
   autoRodando = `atualizando ${alvo.length.toLocaleString('pt-BR')} NFs agora…`; chipAuto();
