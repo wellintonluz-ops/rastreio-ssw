@@ -1188,14 +1188,14 @@ function exportarRelatorioVinculo() {
 }
 
 /* ===================== RELATÓRIO DE VENDAS (Evolução E-commerce) =====================
-   Guarda TODAS as colunas do relatório (menos o telefone do cliente — LGPD) no Firestore, para upgrades futuros
-   sem reimportar. Coleção rastreio_vendas: 1 documento por faixa de 200 números de NF (v-<nf/200>);
+   Guarda TODAS as linhas e colunas do relatório no Firestore (inclusive NFs que não estão no painel e as da EBAZAR),
+   para upgrades futuros sem reimportar. Acesso restrito ao login @grupotbx.com.br. Coleção rastreio_vendas: 1 documento por faixa de 200 números de NF (v-<nf/200>);
    cada NF = 1 texto JSON { cab: colunas da NF, itens: [SKU, Família, Qtd, valores] }.
    Hoje o painel usa: data do pedido (K), saída da NF (L), previsão ao cliente (M), entrada na expedição (N), romaneio (O). */
 const COL_VENDAS = 'rastreio_vendas';
 const VENDAS_FAIXA = 200;
 const COLUNAS_ITEM_VENDA = ['sku', 'familia', 'qtd', 'valorunitario', 'valortotaldoitem'];
-const COLUNAS_FORA_VENDA = ['telefone']; // dado pessoal do cliente: não é gravado
+const COLUNAS_FORA_VENDA = []; // todas as colunas são gravadas
 const DATAS_VENDA = [ // campo no painel, cabeçalho no relatório, letra de reserva
   ['dataPedido', 'datadopedido', 10], ['saidaNF', 'saidadanf', 11], ['previsaoCliente', 'previsaodeentrega', 12],
   ['entradaExpedicao', 'entradanaexpedicao', 13], ['dataRomaneio', 'datadoromaneio', 14],
@@ -1238,7 +1238,7 @@ function lerPlanilhaVendas(buf) {
   for (const l of linhas.slice(1)) {
     const nf = nfNum(l[iNF]); if (!nf) continue;
     lidas++;
-    if (iTransp >= 0 && transpIgnorada({ transportadora: l[iTransp] })) { ignoradasNF.add(nf); continue; }
+    if (iTransp >= 0 && transpIgnorada({ transportadora: l[iTransp] })) ignoradasNF.add(nf); // salva, mas não entra no painel
     if (!porNF.has(nf)) {
       const c = {};
       cab.forEach((h, j) => { const k = ncab[j]; if (!h || COLUNAS_ITEM_VENDA.includes(k) || COLUNAS_FORA_VENDA.includes(k)) return; c[h] = l[j] ?? ''; });
@@ -1249,7 +1249,7 @@ function lerPlanilhaVendas(buf) {
     porNF.get(nf).itens.push(item);
   }
   ignoradas = ignoradasNF.size;
-  return { porNF, lidas, ignoradas, colunas: cab.filter((h, j) => h && !COLUNAS_FORA_VENDA.includes(ncab[j])) };
+  return { porNF, lidas, ignoradas, ignoradasNF, colunas: cab.filter((h, j) => h && !COLUNAS_FORA_VENDA.includes(ncab[j])) };
 }
 async function importarVendas(arquivo) {
   if (!arquivo) return;
@@ -1259,7 +1259,7 @@ async function importarVendas(arquivo) {
   document.getElementById('modalVendas').classList.remove('hidden');
   try {
     prog('Lendo a planilha…');
-    const { porNF, lidas, ignoradas, colunas } = lerPlanilhaVendas(await arquivo.arrayBuffer());
+    const { porNF, lidas, ignoradas, ignoradasNF, colunas } = lerPlanilhaVendas(await arquivo.arrayBuffer());
     if (!porNF.size) { prog('Não encontrei NFs na planilha (coluna "NF").'); return; }
     // 1) grava o relatório completo (só o que for novo ou mudou)
     prog(`Comparando ${porNF.size.toLocaleString('pt-BR')} NFs com o que já está salvo…`);
@@ -1293,6 +1293,7 @@ async function importarVendas(arquivo) {
     const sitePorNF = new Map(); for (const it of itens) { const n = nfNum(it.nf); if (n) { if (!sitePorNF.has(n)) sitePorNF.set(n, []); sitePorNF.get(n).push(it); } }
     let cruzadas = 0, nfsAtualizadas = 0; const semNoPainel = [];
     for (const [nf, v] of porNF) {
+      if (ignoradasNF.has(nf)) continue; // EBAZAR: fica só no relatório salvo
       const alvo = sitePorNF.get(nf);
       if (!alvo) { semNoPainel.push([nf, v]); continue; }
       cruzadas++;
@@ -1305,9 +1306,9 @@ async function importarVendas(arquivo) {
     const n = (x) => x.toLocaleString('pt-BR');
     const card = (rot, v, cor) => `<div class="rounded-lg border p-3 border-${cor}-200 bg-${cor}-50"><div class="text-[11px] text-${cor}-800 font-medium">${rot}</div><div class="text-2xl font-semibold text-${cor}-700">${n(v)}</div></div>`;
     prog(`✅ ${n(lidas)} linha(s) lidas, ${n(porNF.size)} NF(s). Relatório salvo no Firebase.`);
-    document.getElementById('vendCards').innerHTML = card('Cruzadas com o painel', cruzadas, 'emerald') + card('NFs do painel atualizadas', nfsAtualizadas, 'blue') + card('Não estão no painel', semNoPainel.length, 'amber') + card('Ignoradas (EBAZAR)', ignoradas, 'slate');
+    document.getElementById('vendCards').innerHTML = card('Cruzadas com o painel', cruzadas, 'emerald') + card('NFs do painel atualizadas', nfsAtualizadas, 'blue') + card('Não estão no painel', semNoPainel.length, 'amber') + card('EBAZAR (salvas, fora do painel)', ignoradas, 'slate');
     document.getElementById('vendDet').innerHTML = `<div>Gravação do relatório: ${n(novas)} NF(s) nova(s), ${n(atualizadas)} atualizada(s), ${n(iguais)} já estavam iguais.</div>
-      <div>Colunas guardadas (${colunas.length}): ${esc(colunas.join(', '))}. O telefone do cliente não é gravado (LGPD).</div>
+      <div>Todas as ${n(porNF.size)} NFs e as ${colunas.length} colunas da planilha ficaram salvas no Firebase, inclusive as ${n(semNoPainel.length)} que ainda não estão no painel (sem XML/integração) e as da EBAZAR.</div>
       <div>As NFs que ainda não estão no painel recebem as datas sozinhas quando o XML for importado ou a integração mandar a 1ª ocorrência.</div>`;
     if (semNoPainel.length) {
       const b = document.getElementById('vendBaixar'); b.classList.remove('hidden');
