@@ -1377,12 +1377,13 @@ let consultaAuto = false, cancelarConsulta = false;
    integração nas últimas 6 h e as emitidas há mais de 90 dias. Uma trava em rastreio_config/autoRastreio garante
    que só um navegador faz isso por vez. */
 const AUTO_INTERVALO = 3600000, AUTO_FRESCO = 3 * 3600000, AUTO_INTEG = 6 * 3600000;
-let autoProxima = 0, autoUltima = null;
+let autoProxima = 0, autoUltima = null, autoRodando = '';
 const sessaoId = Math.random().toString(36).slice(2, 8);
 function textoAuto(extra) {
   const t = autoUltima && autoUltima.ultima;
   const ult = t ? (t.toDate ? t.toDate() : t.toMillis ? new Date(t.toMillis()) : null) : null;
   const u = ult ? `atualizado em ${ult.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${horaCurta(ult)}${autoUltima.qtd ? ` (${Number(autoUltima.qtd).toLocaleString('pt-BR')} NFs, ${autoUltima.tipo === 'manual' ? 'manual' : 'automático'})` : ''}` : 'ainda não atualizado';
+  if (autoRodando) return u + ' · ' + autoRodando;
   return u + (extra ? ' · ' + extra : (autoProxima ? ' · próxima ' + horaCurta(autoProxima) : ''));
 }
 // registra a última atualização do rastreio público (automática ou pelos botões), para todos os computadores
@@ -1413,12 +1414,14 @@ async function rodarAuto() {
     if (temIntegracao(i) && i.ultData && agora - new Date(i.ultData) < AUTO_INTEG) return false;
     const ref = i.dataEmissao || i.adicionadoEm || '';
     if (ref && agora - new Date(ref) > 90 * 86400000) return false;
+    // sem CT-e: só insiste nas emitidas há até 15 dias (transportadora fora do SSW nunca aparece)
+    if (i.status === 'sem_cte' && ref && agora - new Date(ref) > 15 * 86400000) return false;
     return true;
   });
   if (!alvo.length) { chipAuto(`em dia · próxima ${horaCurta(autoProxima)}`); return; }
   if (!(await pegarTravaAuto())) { chipAuto(`outro computador está atualizando · próxima ${horaCurta(autoProxima)}`); return; }
-  chipAuto(`atualizando ${alvo.length.toLocaleString('pt-BR')} NFs…`);
-  await consultar(alvo.map((i) => i.id), { auto: true });
+  autoRodando = `atualizando ${alvo.length.toLocaleString('pt-BR')} NFs agora…`; chipAuto();
+  try { await consultar(alvo.map((i) => i.id), { auto: true }); } finally { autoRodando = ''; }
   chipAuto();
 }
 function iniciarAuto() {
