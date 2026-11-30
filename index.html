@@ -1482,7 +1482,7 @@ async function consultar(ids, opcoes = {}) {
     setTimeout(() => prog.classList.add('hidden'), 800);
     if (detalheId) abrirDetalhe(detalheId);
     const semCte = alvo.filter((i) => i.status === 'sem_cte').length;
-    if (consultadasTotal) registrarAtualizacaoRastreio(Math.min(consultadasTotal, alvo.length), opcoes.auto ? 'auto' : 'manual');
+    if (consultadasTotal && (opcoes.auto || opcoes.registrar)) registrarAtualizacaoRastreio(Math.min(consultadasTotal, alvo.length), opcoes.auto ? 'auto' : 'manual');
     consultaAuto = false;
     if (!opcoes.auto) toast(erroGeral ? 'Consulta terminou com erros: ' + erroGeral : 'Consulta concluída.' + (semCte ? ` ${semCte} NF(s) sem emissão de CT-e (nada na integração nem no rastreio do SSW).` : ''));
   }
@@ -2177,8 +2177,8 @@ document.getElementById('btnConfirmarAdd').onclick = () => {
   document.getElementById('modalAdd').classList.add('hidden');
   if (document.getElementById('chkConsultarAgora').checked) consultar(r.ids);
 };
-document.getElementById('btnAtualizarPend').onclick = () => consultar(itens.filter((i) => i.status !== 'entregue').map((i) => i.id));
-document.getElementById('btnAtualizarTodas').onclick = () => consultar(itens.map((i) => i.id));
+document.getElementById('btnAtualizarPend').onclick = () => consultar(itens.filter((i) => i.status !== 'entregue').map((i) => i.id), { registrar: true });
+document.getElementById('btnAtualizarTodas').onclick = () => consultar(itens.map((i) => i.id), { registrar: true });
 // Seleção: marque NFs (ou todas do filtro pelo cabeçalho) e atualize só elas
 function atualizarBarraSel() {
   for (const id of [...selecionadas]) if (!itensPorId.has(id)) selecionadas.delete(id);
