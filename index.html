@@ -1446,7 +1446,7 @@ async function consultar(ids, opcoes = {}) {
   if (!alvo.length) { if (!opcoes.auto) toast('Nada para consultar.'); consultaAuto = false; return; }
   consultando = true; adiarGravacao = true;
   const prog = document.getElementById('progresso'); prog.classList.remove('hidden');
-  let feitos = 0, total = alvo.length, erroGeral = null, parar = false, ultimoFlush = Date.now();
+  let feitos = 0, consultadasTotal = 0, total = alvo.length, erroGeral = null, parar = false, ultimoFlush = Date.now();
   atualizarProgresso(0, alvo.length);
   if (opcoes.auto) document.getElementById('progTxt').dataset.auto = '1'; else delete document.getElementById('progTxt').dataset.auto;
   const lotes = [];
@@ -1466,7 +1466,7 @@ async function consultar(ids, opcoes = {}) {
         for (const it of lote) { if (!it.ultData) { it.status = 'erro'; it.mensagem = e.message; } }
         if (/login|sess|token|restrito/i.test(e.message)) parar = true;
       }
-      feitos += lote.length;
+      feitos += lote.length; consultadasTotal += lote.length;
       atualizarProgresso(feitos, total);
       if (Date.now() - ultimoRender > 1500) { ultimoRender = Date.now(); render(); }
       // grava o que já foi consultado a cada ~90 s (poucas gravações, nada se perde se a página fechar)
@@ -1491,7 +1491,7 @@ async function consultar(ids, opcoes = {}) {
     setTimeout(() => prog.classList.add('hidden'), 800);
     if (detalheId) abrirDetalhe(detalheId);
     const semCte = alvo.filter((i) => i.status === 'sem_cte').length;
-    registrarAtualizacaoRastreio(alvo.length, opcoes.auto ? 'auto' : 'manual');
+    if (consultadasTotal) registrarAtualizacaoRastreio(Math.min(consultadasTotal, alvo.length), opcoes.auto ? 'auto' : 'manual');
     consultaAuto = false;
     if (!opcoes.auto) toast(erroGeral ? 'Consulta terminou com erros: ' + erroGeral : 'Consulta concluída.' + (semCte ? ` ${semCte} NF(s) sem emissão de CT-e (nada na integração nem no rastreio do SSW).` : ''));
   }
