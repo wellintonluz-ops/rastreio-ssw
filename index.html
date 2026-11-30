@@ -132,13 +132,14 @@
       <div>
         <table class="w-full text-sm table-fixed">
           <colgroup>
-            <col style="width:3%"><col style="width:8%"><col style="width:7%"><col style="width:13%"><col style="width:10%"><col style="width:17%"><col style="width:21%"><col style="width:8%"><col style="width:8%"><col style="width:5%">
+            <col style="width:3%"><col style="width:7%"><col style="width:6%"><col style="width:9%"><col style="width:12%"><col style="width:10%"><col style="width:15%"><col style="width:19%"><col style="width:8%"><col style="width:7%"><col style="width:4%">
           </colgroup>
           <thead class="bg-slate-50 text-slate-500 text-[11px] uppercase tracking-wide">
             <tr>
               <th class="px-2 py-2 text-center"><input type="checkbox" id="selTodas" class="w-4 h-4 cursor-pointer" title="Selecionar todas as NFs do filtro atual (todas as páginas)"></th>
               <th class="text-left px-2 py-2 sortable" data-sort="nf">NF / Pedido</th>
               <th class="text-left px-2 py-2 sortable" data-sort="dataEmissao" title="Data de emissão da NF (XML). Sem XML, mostra a emissão do CT-e (ocorrência 80); ao importar o XML passa a ser a da NF.">Emissão</th>
+              <th class="text-left px-2 py-2 sortable" data-sort="dataPedido" title="Datas do relatório de vendas: pedido, saída da NF, entrada na expedição e romaneio">Pedido → Romaneio</th>
               <th class="text-left px-2 py-2 sortable" data-sort="cliente">Cliente / Destino</th>
               <th class="text-left px-2 py-2 sortable" data-sort="status">Status / Transportadora</th>
               <th class="text-left px-2 py-2 sortable" data-sort="ultPendData" title="Última ocorrência de problema (ausente, recusa, endereço, avaria…), mesmo que já tenha sido resolvida">Última pendência</th>
@@ -1750,6 +1751,13 @@ function calcularDerivados(it) {
   it.diasTotal = it.primData ? Math.max(0, Math.floor((fim - new Date(it.primData)) / 86400000)) : null;
 }
 
+// datas do relatório de vendas, em formato curto (dd/mm)
+function celulaDatasVenda(i) {
+  if (!i.dataPedido && !i.saidaNF && !i.entradaExpedicao && !i.dataRomaneio) return '<span class="text-slate-300" title="NF ainda não encontrada no relatório de vendas">—</span>';
+  const dm = (iso) => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '—';
+  const l = (rot, iso, tit) => `<div class="flex gap-1 leading-4" title="${tit}${iso ? ': ' + fmtDia(iso) : ' — sem data no relatório'}"><span class="text-slate-400 w-9 shrink-0">${rot}</span><span class="${iso ? 'text-slate-700' : 'text-slate-300'}">${dm(iso)}</span></div>`;
+  return `<div class="text-[11px]">${l('Ped.', i.dataPedido, 'Data do pedido')}${l('Saída', i.saidaNF, 'Saída da NF')}${l('Exp.', i.entradaExpedicao, 'Entrada na expedição')}${l('Rom.', i.dataRomaneio, 'Data do romaneio')}</div>`;
+}
 function celulaEmissao(i) {
   if (i.emissao) return `<div title="Emissão da NF (XML)">${esc(fmtDia(i.emissao.slice(0, 10)))}</div><div class="text-[11px] text-slate-400">NF</div>`;
   if (i.emissaoCte) return `<div class="text-slate-600" title="Emissão do CT-e (a NF ainda não tem XML). Ao importar o XML, passa a mostrar a emissão da NF.">${esc(fmtDia(i.emissaoCte.slice(0, 10)))}</div><div class="text-[11px] text-amber-600">CT-e</div>`;
@@ -1880,6 +1888,7 @@ function render() {
       <td class="px-2 py-2 text-center" data-acao="sel"><input type="checkbox" data-acao="sel" class="w-4 h-4 cursor-pointer" ${selecionadas.has(i.id) ? 'checked' : ''}></td>
       <td class="px-2 py-2"><div class="font-semibold">${esc(i.nf || '—')}${marcaVinculo(i)}</div><div class="text-[11px] text-slate-400 truncate" title="Pedido ${esc(i.pedido)}">${esc(i.pedido)}</div></td>
       <td class="px-2 py-2">${celulaEmissao(i)}</td>
+      <td class="px-2 py-2">${celulaDatasVenda(i)}</td>
       <td class="px-2 py-2"><div class="truncate" title="${esc(i.cliente)}">${esc(i.cliente)}</div><div class="text-[11px] text-slate-400 truncate">${esc(i.cidadeDestino)}</div></td>
       <td class="px-2 py-2">${badge(i.status)}${nomeTransportadora(i) ? `<div class="text-[11px] text-slate-400 truncate mt-1" title="${esc(nomeTransportadora(i))}">${esc(nomeTransportadora(i))}</div>` : ''}</td>
       <td class="px-2 py-2">${i.ultPendencia ? `<div class="line-clamp-2 leading-snug ${pendAtual ? 'text-amber-700 font-medium' : 'text-slate-500'}" title="${esc(i.ultPendencia + (i.ultPendDescricao ? ' — ' + i.ultPendDescricao : ''))}">${esc(i.ultPendencia)}</div><div class="text-[11px] text-slate-400 truncate">${fmtData(i.ultPendData)}${i.qtdPendencias > 1 ? ' · ' + i.qtdPendencias + 'x' : ''}</div>` : '<span class="text-slate-300">—</span>'}</td>
