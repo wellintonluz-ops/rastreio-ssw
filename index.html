@@ -126,7 +126,11 @@
           </select>
         </label>
         <label class="text-sm text-slate-600 flex items-center gap-2"><input type="checkbox" id="filtroPend"> Só com pendência</label>
-        <label class="text-sm text-slate-600 flex items-center gap-2"><input type="checkbox" id="filtroAtraso"> Só atrasadas</label>
+        <label class="text-sm text-slate-600 flex items-center gap-2" title="Atraso cliente: NF ainda em aberto (não entregue) depois da Previsão Cliente (relatório de vendas, coluna M; na falta, a do XML). Devoluções ficam de fora.">Atraso
+          <select id="filtroAtraso" class="border border-slate-300 rounded-lg px-2 py-1.5 text-sm">
+            <option value="">Todas</option><option value="cliente">Atraso cliente (em aberto)</option><option value="todas">Qualquer atraso (inclui entregues com atraso)</option>
+          </select>
+        </label>
         <label class="text-sm text-slate-600 flex items-center gap-2" title="Se a NF tem XML importado e/ou ocorrências enviadas pela transportadora (integração SSW2181)">Vínculo
           <select id="filtroVinculo" class="border border-slate-300 rounded-lg px-2 py-1.5 text-sm">
             <option value="">Todas</option><option value="ambos">🔗 XML + integração</option><option value="soxml">Só XML (sem integração)</option><option value="soint">Só integração (sem XML)</option>
@@ -1863,6 +1867,12 @@ function calcularDerivados(it) {
   // CT-e de retorno (destinatário é o próprio Grupo TBX): entregue = devolvida
   if (it.status === 'entregue' && /^(grupo)?tbx|tbx(industria|importacao|imp)/.test(norm(it.cliente || ''))) it.status = 'devolvido';
   if (it.status === 'devolvido') it.atraso = null;
+  // atraso cliente: NF ainda em aberto depois da previsão ao cliente; devoluções ficam de fora
+  it.atrasoCliente = 0;
+  if (it.prevCliente && !STATUS_FINAL.has(it.status) && it.status !== 'devolucao' && !it.emDevolucao) {
+    const lim = new Date(it.prevCliente + 'T23:59:59'), hoje = new Date();
+    if (hoje > lim) it.atrasoCliente = Math.max(1, Math.floor((hoje - lim) / 86400000) + 1);
+  }
   it.diasParado = STATUS_FINAL.has(it.status) ? null : diasDesde(it.ultData);
   const fim = STATUS_FINAL.has(it.status) && it.ultData ? new Date(it.ultData) : new Date();
   it.diasTotal = it.primData ? Math.max(0, Math.floor((fim - new Date(it.primData)) / 86400000)) : null;
@@ -1944,7 +1954,7 @@ function render() {
   const q = norm(document.getElementById('busca').value);
   const parado = Number(document.getElementById('filtroParado').value);
   const soPend = document.getElementById('filtroPend').checked;
-  const soAtraso = document.getElementById('filtroAtraso').checked;
+  const filtroAtr = document.getElementById('filtroAtraso').value;
   const vinc = document.getElementById('filtroVinculo').value;
   atualizarOpcoesTransp();
   const transp = document.getElementById('filtroTransp').value;
@@ -1954,7 +1964,8 @@ function render() {
     if (transp && grupoTransp(i) !== transp) return false;
     if (parado && !(i.diasParado != null && i.diasParado > parado)) return false;
     if (soPend && !i.ultPendencia) return false;
-    if (soAtraso && !(i.atraso > 0)) return false;
+    if (filtroAtr === 'todas' && !(i.atraso > 0)) return false;
+    if (filtroAtr === 'cliente' && !(i.atrasoCliente > 0)) return false;
     if (vinc) { const x = temXml(i), w = temIntegracao(i); if (vinc === 'ambos' ? !(x && w) : vinc === 'soxml' ? !(x && !w) : !(w && !x)) return false; }
     if (q && !norm([i.nf, i.pedido, i.cliente, i.cidadeDestino, i.ultOcorrencia, i.ultDescricao, i.ultLocal, i.ultPendencia, i.ultPendDescricao, nomeTransportadora(i), i.cnpjTransp, i.chave].join(' ')).includes(q)) return false;
     return true;
@@ -2239,7 +2250,7 @@ document.getElementById('btnExportar').onclick = () => {
     'NF': i.nf, 'Pedido': i.pedido, 'Chave NF-e': i.chave, 'Cliente': i.cliente, 'Destino': i.cidadeDestino,
     'Status': (STATUS[i.status] || {}).label, 'Última pendência': i.ultPendencia || '', 'Descrição pendência': i.ultPendDescricao || '', 'Data última pendência': fmtData(i.ultPendData), 'Local pendência': i.ultPendLocal || '', 'Qtd. pendências': i.qtdPendencias || 0, 'Última ocorrência': i.ultOcorrencia || i.mensagem || '', 'Descrição': i.ultDescricao || '',
     'Data última ocorrência': fmtData(i.ultData), 'Local': i.ultLocal, 'Dias parado': i.diasParado ?? '', 'Dias em trânsito': i.diasTotal ?? '',
-    'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtData(i.emissao), 'Emissão CT-e': fmtData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtDia(i.prevCliente), 'Prev. transportadora': fmtDia(i.prevISO), 'Dias de atraso': i.atraso || '', 'Data do pedido': fmtDia(i.dataPedido), 'Saída da NF': fmtDia(i.saidaNF), 'Entrada na expedição': fmtDia(i.entradaExpedicao), 'Data do romaneio': fmtDia(i.dataRomaneio), 'Agendamento': i.agendamento ? fmtData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtData(i.consultadoEm),
+    'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtData(i.emissao), 'Emissão CT-e': fmtData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtDia(i.prevCliente), 'Prev. transportadora': fmtDia(i.prevISO), 'Dias de atraso': i.atraso || '', 'Atraso cliente (dias, em aberto)': i.atrasoCliente || '', 'Data do pedido': fmtDia(i.dataPedido), 'Saída da NF': fmtDia(i.saidaNF), 'Entrada na expedição': fmtDia(i.entradaExpedicao), 'Data do romaneio': fmtDia(i.dataRomaneio), 'Agendamento': i.agendamento ? fmtData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtData(i.consultadoEm),
   }));
   const ws = XLSX.utils.json_to_sheet(linhas);
   ws['!cols'] = Object.keys(linhas[0]).map((k) => ({ wch: Math.min(45, Math.max(10, k.length + 2, ...linhas.map((l) => String(l[k] ?? '').length))) }));
