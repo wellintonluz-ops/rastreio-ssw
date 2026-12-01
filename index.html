@@ -400,7 +400,7 @@ const LS_PERIODO = 'rastreioSSW.v2.periodo';
 const LS_PERIODO2 = 'rastreioSSW.v2.periodoEmissao'; // { p: preset, de, ate }
 let mesesPeriodo = (() => { try { const v = localStorage.getItem(LS_PERIODO); return v === null ? 3 : Number(v); } catch { return 3; } })(); // 0 = tudo
 const IMPORTAR_A_PARTIR_DE = '2026-11-01'; // importação aceita só NFs emitidas a partir desta data
-const CAMPOS_SALVOS = ['transpVenda', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
+const CAMPOS_SALVOS = ['transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
   'origem', 'adicionadoEm', 'adicionadoPor', 'status', 'mensagem', 'erroApi', 'ultOcorrencia', 'ultDescricao', 'ultData', 'ultLocal',
   'ultPendencia', 'ultPendDescricao', 'ultPendData', 'ultPendLocal', 'qtdPendencias', 'recebedor', 'agendamento', 'linkComprovante',
   'primData', 'consultadoEm', 'fonte', 'qtdWS', 'cnpjTransp'];
@@ -557,8 +557,15 @@ async function consultarCnpj(c) {
   return '';
 }
 function nomeTransportadora(it) {
-  // XML/CT-e primeiro; sem eles, a transportadora do relatório de vendas
-  return it.transportadora || (it.cnpjTransp && nomesTransp[it.cnpjTransp]) || it.transpVenda || (it.cnpjTransp ? 'CNPJ ' + it.cnpjTransp : '');
+  // 1) transportadora do XML/CT-e; 2) relatório de vendas; 3) XML sem transportadora: operador logístico, marketplace ou "sem transporte"
+  const vendaFraca = /^Não informada/.test(it.transpVenda || '');
+  return it.transportadora || (it.cnpjTransp && nomesTransp[it.cnpjTransp]) || (!vendaFraca && it.transpVenda) || it.transpXmlAlt || it.transpVenda || (it.cnpjTransp ? 'CNPJ ' + it.cnpjTransp : '');
+}
+// de onde veio o nome mostrado (para a tela de detalhe)
+function origemNomeTransp(it) {
+  if (it.transportadora || it.cnpjTransp) return '';
+  const n = nomeTransportadora(it);
+  return n && n === it.transpVenda ? ' (relatório de vendas)' : n && n === it.transpXmlAlt ? ' (XML, sem transportadora informada)' : '';
 }
 
 /* --- Aba Transportadoras Integradas (resumo vem do Worker/D1: 1 consulta ao abrir a aba) --- */
@@ -911,7 +918,7 @@ function soDig(v) { return (v == null ? '' : String(v)).replace(/\D/g, ''); }
 function nfDaChave(ch) { return ch.length === 44 ? String(Number(ch.slice(25, 34))) : ''; }
 function chaveItem(it) { return it.chave || (it.nf ? 'NF' + it.nf : '') || (it.pedido ? 'P' + it.pedido : ''); }
 
-const CAMPOS_IMPORTADOS = ['chave', 'nf', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'emissao', 'transportadora', 'valor', 'cnpjTranspNF'];
+const CAMPOS_IMPORTADOS = ['chave', 'nf', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'emissao', 'transportadora', 'valor', 'cnpjTranspNF', 'transpXmlAlt'];
 function novoItem(dados) {
   const it = { nf: '', chave: '', pedido: '', cliente: '', cidadeDestino: '', status: 'pendente',
     adicionadoEm: new Date().toISOString(), adicionadoPor: usuario ? usuario.email : '', ...dados };
@@ -1020,6 +1027,22 @@ function mapearColunas(cabecalho) {
 }
 
 /* --- Leitura de XML de NF-e (avulso, vários ou dentro de ZIP) --- */
+// XML sem transportadora: tenta o operador logístico (informações complementares), o marketplace (intermediador) ou marca que não há transporte
+const MARKETPLACES = { '03007331': 'Mercado Livre', '35635824': 'Shopee', '47960950': 'Magalu', '15436940': 'Amazon', '33014556': 'Americanas', '09339936': 'Via (Casas Bahia)', '05570714': 'Leroy Merlin', '18552346': 'Madeira Madeira' };
+function transpAlternativaXml(inf, t) {
+  const cpl = t(inf, 'infCpl'), natOp = t(inf, 'natOp'), mod = t(inf, 'modFrete');
+  const op = cpl.match(/operador\s+log[ií]stico\s*:?\s*(?:\d+\s*-\s*)?([^,;]+?)\s*(?:,|\bCNPJ\b|$)/i);
+  if (op && op[1].trim().length > 2) return op[1].trim();
+  if (/nota\s+contra\s+(a\s+)?transportadora/i.test(cpl)) return 'Sem transporte (nota contra transportadora)';
+  if (mod === '9' && /remessa\s+simb/i.test(natOp)) return 'Sem transporte (remessa simbólica)';
+  const im = inf.getElementsByTagName('infIntermed')[0];
+  if (im) {
+    const cnpj = soDig(t(im, 'CNPJ')), id = t(im, 'idCadIntTran');
+    const nome = MARKETPLACES[cnpj.slice(0, 8)] || (/[a-z]{3}/i.test(id) ? id : '') || (cnpj ? 'CNPJ ' + cnpj : '');
+    if (nome) return nome + ' (marketplace)';
+  }
+  return '';
+}
 function lerXmlNFe(texto) {
   const doc = new DOMParser().parseFromString(texto, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length) return null;
@@ -1044,6 +1067,7 @@ function lerXmlNFe(texto) {
     emissao: (t(ide, 'dhEmi') || t(ide, 'dEmi')).slice(0, 19),
     transportadora: t(transp, 'xNome'),
     cnpjTranspNF: soDig(t(transp, 'CNPJ')),
+    transpXmlAlt: t(transp, 'xNome') ? '' : transpAlternativaXml(inf, t),
     valor: t(inf.getElementsByTagName('ICMSTot')[0], 'vNF'),
   };
 }
@@ -2179,7 +2203,7 @@ function abrirDetalhe(id, buscar = true) {
   document.getElementById('detStatus').innerHTML = badge(it.status);
   const info = [
     ['Cliente', it.cliente], ['Destino', it.cidadeDestino], ['Pedido', it.pedido], 
-    ['Transportadora', nomeTransportadora(it) + (it.cnpjTransp && !nomeTransportadora(it).includes(it.cnpjTransp) ? ' · CNPJ ' + it.cnpjTransp : '') + (!it.transportadora && !it.cnpjTransp && it.transpVenda ? ' (relatório de vendas)' : '')], ['Agendamento', it.agendamento ? fmtData(it.agendamento) : ''], ['Emissão da NF', it.emissao ? fmtData(it.emissao) : 'sem XML'], ['Emissão do CT-e', fmtData(it.emissaoCte)], ['Valor NF', it.valor ? 'R$ ' + Number(it.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : ''],
+    ['Transportadora', nomeTransportadora(it) + (it.cnpjTransp && !nomeTransportadora(it).includes(it.cnpjTransp) ? ' · CNPJ ' + it.cnpjTransp : '') + origemNomeTransp(it)], ['Agendamento', it.agendamento ? fmtData(it.agendamento) : ''], ['Emissão da NF', it.emissao ? fmtData(it.emissao) : 'sem XML'], ['Emissão do CT-e', fmtData(it.emissaoCte)], ['Valor NF', it.valor ? 'R$ ' + Number(it.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : ''],
     ['Remetente', it.cabecalho?.remetente], ['Previsão Cliente', it.prevCliente ? fmtDia(it.prevCliente) + (it.previsaoCliente ? '' : ' (XML)') + (it.atraso > 0 ? ` (${it.atraso}d de atraso)` : '') : ''], ['Prev. transportadora (rastreio)', it.prevISO ? fmtDia(it.prevISO) + (!it.prevCliente && it.atraso > 0 ? ` (${it.atraso}d de atraso)` : '') : ''], ['Data do pedido', fmtDia(it.dataPedido)], ['Saída da NF', fmtDia(it.saidaNF)], ['Entrada na expedição', fmtDia(it.entradaExpedicao)], ['Data do romaneio', fmtDia(it.dataRomaneio)], ['Recebedor', it.recebedor],
     ['Última pendência', it.ultPendencia ? it.ultPendencia + ' — ' + fmtData(it.ultPendData) + (it.ultPendLocal ? ' · ' + it.ultPendLocal : '') : ''],
     ['Dias em trânsito', it.diasTotal != null ? it.diasTotal + ' dia(s)' : ''], ['Consultado em', fmtData(it.consultadoEm)], ['Fonte', it.fonte],
