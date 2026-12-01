@@ -102,7 +102,7 @@
     </section>
 
     <!-- KPIs -->
-    <section id="kpis" class="grid grid-cols-3 md:grid-cols-5 xl:grid-cols-9 gap-3"></section>
+    <section id="kpis" class="grid grid-cols-3 md:grid-cols-5 xl:grid-cols-10 gap-3"></section>
     <section class="flex flex-wrap items-stretch gap-3">
       <div class="flex flex-col justify-center pr-1 text-xs text-slate-500 w-40" title="NFs não entregues (sem contar devoluções), pelos dias desde a última ocorrência (transportadora sem atualizar). Continuam contando também nos cards de status.">Parados sem movimentação<br><span class="text-[11px] text-slate-400">dias desde a última ocorrência</span></div>
       <div id="kpisParado" class="flex-1 grid grid-cols-3 gap-3"></div>
@@ -329,6 +329,7 @@
     <button id="btnDetFechar" class="text-slate-400 hover:text-slate-700 text-xl">✕</button>
   </div>
   <div class="flex-1 overflow-y-auto scroll-thin p-5 space-y-5">
+    <div id="detFinalizar"></div>
     <div id="detInfo" class="grid grid-cols-2 gap-3 text-sm"></div>
     <div>
       <h3 class="font-semibold mb-3">Linha do tempo</h3>
@@ -359,7 +360,9 @@ const LS_WORKER = 'rastreioSSW.v1.worker';
 const LOTE = 12; // itens por chamada ao Worker
 
 // status que encerram a NF: entregue ao cliente ou devolvida ao remetente
-const STATUS_FINAL = new Set(['entregue', 'devolvido']);
+const STATUS_FINAL = new Set(['entregue', 'devolvido', 'resolvido']);
+// finalização manual de NFs com ocorrência/pendência (lista de opções; dá para acrescentar outras depois)
+const FINALIZACOES = [{ k: 'divergencia_resolvida', label: 'Divergência resolvida' }];
 const STATUS = {
   entregue:       { label: 'Entregue',          cor: 'bg-emerald-100 text-emerald-800', dot: 'bg-emerald-500', ordem: 6 },
   saiu:           { label: 'Saiu p/ entrega',   cor: 'bg-blue-100 text-blue-800',       dot: 'bg-blue-500',    ordem: 3 },
@@ -367,6 +370,7 @@ const STATUS = {
   ocorrencia:     { label: 'Com ocorrência',    cor: 'bg-amber-100 text-amber-800',     dot: 'bg-amber-500',   ordem: 1 },
   devolucao:      { label: 'Devolução',         cor: 'bg-red-100 text-red-800',         dot: 'bg-red-500',     ordem: 0 },
   devolvido:      { label: 'Devolvida',         cor: 'bg-rose-50 text-rose-700',        dot: 'bg-rose-400',    ordem: 7 },
+  resolvido:      { label: 'Divergência resolvida', cor: 'bg-teal-100 text-teal-800',   dot: 'bg-teal-500',    ordem: 8 },
   nao_localizado: { label: 'Não localizada',    cor: 'bg-slate-200 text-slate-700',     dot: 'bg-slate-400',   ordem: 2 },
   sem_cte:        { label: 'Sem emissão de CT-e', cor: 'bg-violet-100 text-violet-800', dot: 'bg-violet-500',  ordem: 2 },
   erro:           { label: 'Erro na consulta',  cor: 'bg-rose-100 text-rose-800',       dot: 'bg-rose-500',    ordem: 2 },
@@ -409,7 +413,7 @@ const LS_PERIODO = 'rastreioSSW.v2.periodo';
 const LS_PERIODO2 = 'rastreioSSW.v2.periodoEmissao'; // { p: preset, de, ate }
 let mesesPeriodo = (() => { try { const v = localStorage.getItem(LS_PERIODO); return v === null ? 3 : Number(v); } catch { return 3; } })(); // 0 = tudo
 const IMPORTAR_A_PARTIR_DE = '2026-11-01'; // importação aceita só NFs emitidas a partir desta data
-const CAMPOS_SALVOS = ['transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
+const CAMPOS_SALVOS = ['resolvido', 'statusRastreio', 'transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
   'origem', 'adicionadoEm', 'adicionadoPor', 'status', 'mensagem', 'erroApi', 'ultOcorrencia', 'ultDescricao', 'ultData', 'ultLocal',
   'ultPendencia', 'ultPendDescricao', 'ultPendData', 'ultPendLocal', 'qtdPendencias', 'recebedor', 'agendamento', 'linkComprovante',
   'primData', 'consultadoEm', 'fonte', 'qtdWS', 'cnpjTransp'];
@@ -1500,7 +1504,7 @@ async function consultar(ids, opcoes = {}) {
   if (consultando) { if (!opcoes.auto) toast('Já existe uma consulta em andamento.'); return; }
   consultaAuto = !!opcoes.auto; cancelarConsulta = false;
   const alvoIds = new Set(ids);
-  const alvo = itens.filter((i) => alvoIds.has(i.id));
+  const alvo = itens.filter((i) => alvoIds.has(i.id) && !i.resolvido);
   if (!alvo.length) { if (!opcoes.auto) toast('Nada para consultar.'); consultaAuto = false; return; }
   consultando = true; adiarGravacao = true;
   const prog = document.getElementById('progresso'); prog.classList.remove('hidden');
@@ -1902,6 +1906,8 @@ const badge = (st) => { const s = STATUS[st] || STATUS.pendente; return `<span c
 
 const fmtDia = (iso) => { if (!iso) return ''; const [a, m, d] = iso.slice(0, 10).split('-'); return d && m && a ? `${d}/${m}/${a}` : iso; };
 function calcularDerivados(it) {
+  // finalizada manualmente (ex.: divergência resolvida): fica só no card dela, mesmo que o rastreio mude
+  if (it.resolvido) { if (it.status !== 'resolvido') it.statusRastreio = it.status; it.status = 'resolvido'; }
   // emissão: a da NF (XML); sem XML, a do CT-e (ocorrência 80 — CTRC emitido)
   it.dataEmissao = (it.emissao || '').slice(0, 19) || it.emissaoCte || '';
   // registros antigos: "não localizada" sem nada da integração = sem emissão de CT-e
@@ -1922,7 +1928,7 @@ function calcularDerivados(it) {
   }
   // CT-e de retorno (destinatário é o próprio Grupo TBX): entregue = devolvida
   if (it.status === 'entregue' && /^(grupo)?tbx|tbx(industria|importacao|imp)/.test(norm(it.cliente || ''))) it.status = 'devolvido';
-  if (it.status === 'devolvido') it.atraso = null;
+  if (it.status === 'devolvido' || it.status === 'resolvido') it.atraso = null;
   // atraso cliente: NF ainda em aberto depois da previsão ao cliente; devoluções ficam de fora
   it.atrasoCliente = 0;
   if (it.prevCliente && !STATUS_FINAL.has(it.status) && it.status !== 'devolucao' && !it.emDevolucao) {
@@ -2114,6 +2120,7 @@ function render() {
     ['', filtrando ? 'Total no filtro' : 'Total', totalF, 'text-slate-800'],
     ['entregue', 'Entregues', cont.entregue, 'text-emerald-600'],
     ['devolvido', 'Devolvidas', cont.devolvido, 'text-rose-600'],
+    ['resolvido', 'Divergência resolvida', cont.resolvido, 'text-teal-600'],
     ['saiu', 'Saiu p/ entrega', cont.saiu, 'text-blue-600'],
     ['transito', 'Em trânsito', cont.transito, 'text-sky-600'],
     ['ocorrencia', 'Com ocorrência', cont.ocorrencia + cont.devolucao, 'text-amber-600'],
@@ -2292,6 +2299,7 @@ function abrirDetalhe(id, buscar = true) {
   calcularDerivados(it);
   document.getElementById('detTitulo').textContent = it.nf || it.pedido || it.chave;
   document.getElementById('detStatus').innerHTML = badge(it.status);
+  desenharFinalizar(it);
   const info = [
     ['Cliente', it.cliente], ['Destino', it.cidadeDestino], ['Pedido', it.pedido], 
     ['Transportadora', nomeTransportadora(it) + (it.cnpjTransp && !nomeTransportadora(it).includes(it.cnpjTransp) ? ' · CNPJ ' + it.cnpjTransp : '') + origemNomeTransp(it)], ['Agendamento', it.agendamento ? fmtData(it.agendamento) : ''], ['Emissão da NF', it.emissao ? fmtData(it.emissao) : 'sem XML'], ['Emissão do CT-e', fmtData(it.emissaoCte)], ['Valor NF', it.valor ? 'R$ ' + Number(it.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : ''],
@@ -2318,6 +2326,47 @@ function abrirDetalhe(id, buscar = true) {
   document.getElementById('detRaw').textContent = JSON.stringify({ tentativas: it.tentativas, ocorrenciasRecebidasDoSSW: (it.ocorrenciasWS || []).length }, null, 2);
   document.getElementById('overlayDet').classList.remove('hidden');
   document.getElementById('drawer').classList.remove('translate-x-full');
+}
+// Finalizar pedido (NFs com ocorrência ou pendência) / reabrir
+const podeFinalizar = (it) => !it.resolvido && !STATUS_FINAL.has(it.status) && (it.status === 'ocorrencia' || it.status === 'devolucao' || !!it.ultPendencia);
+function desenharFinalizar(it) {
+  const el = document.getElementById('detFinalizar');
+  if (it.resolvido) {
+    const r = it.resolvido, op = FINALIZACOES.find((f) => f.k === r.tipo);
+    el.innerHTML = `<div class="rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm">
+      <div class="font-medium text-teal-800">✔ ${esc(op ? op.label : r.tipo)}</div>
+      <div class="text-xs text-teal-700 mt-0.5">por ${esc(r.por || '')} em ${fmtData(r.em)}${it.statusRastreio && STATUS[it.statusRastreio] ? ` · status do rastreio: ${STATUS[it.statusRastreio].label}` : ''}</div>
+      ${r.obs ? `<div class="text-xs text-slate-600 mt-1">${esc(r.obs)}</div>` : ''}
+      <button id="btnReabrir" class="mt-2 text-xs text-slate-600 hover:text-slate-900 underline">Reabrir (voltar para o status do rastreio)</button></div>`;
+    document.getElementById('btnReabrir').onclick = () => reabrirNF(it.id);
+    return;
+  }
+  if (!podeFinalizar(it)) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+    <div class="font-medium text-amber-800 mb-2">Finalizar pedido</div>
+    <div class="flex flex-wrap gap-2 items-center">
+      <select id="finTipo" class="border border-slate-300 rounded-lg px-2 py-1.5 text-sm bg-white">${FINALIZACOES.map((f) => `<option value="${f.k}">${f.label}</option>`).join('')}</select>
+      <input id="finObs" type="text" maxlength="300" placeholder="Observação (opcional)" class="flex-1 min-w-[160px] border border-slate-300 rounded-lg px-2 py-1.5 text-sm">
+      <button id="btnFinalizar" class="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-sm">Finalizar</button>
+    </div>
+    <div class="text-[11px] text-amber-700 mt-1">A NF sai dos outros cards e vai para o card da opção escolhida.</div></div>`;
+  document.getElementById('btnFinalizar').onclick = () => finalizarNF(it.id, document.getElementById('finTipo').value, document.getElementById('finObs').value.trim());
+}
+function finalizarNF(id, tipo, obs) {
+  const it = itensPorId.get(id); if (!it) return;
+  it.statusRastreio = it.status;
+  it.resolvido = { tipo, por: usuario ? usuario.email : '', em: new Date().toISOString(), ...(obs ? { obs } : {}) };
+  it.status = 'resolvido';
+  render(); salvar(); abrirDetalhe(id, false);
+  toast(`NF ${it.nf}: ${(FINALIZACOES.find((f) => f.k === tipo) || {}).label || tipo}.`);
+}
+function reabrirNF(id) {
+  const it = itensPorId.get(id); if (!it || !it.resolvido) return;
+  if (!confirm(`Reabrir a NF ${it.nf}? Ela volta para o status do rastreio.`)) return;
+  delete it.resolvido;
+  it.status = it.statusRastreio && it.statusRastreio !== 'resolvido' ? it.statusRastreio : 'ocorrencia';
+  delete it.statusRastreio;
+  render(); salvar(); abrirDetalhe(id, false);
 }
 function fecharDetalhe() {
   detalheId = null;
@@ -2377,7 +2426,7 @@ document.getElementById('btnExportar').onclick = () => {
     'NF': i.nf, 'Pedido': i.pedido, 'Chave NF-e': i.chave, 'Cliente': i.cliente, 'Destino': i.cidadeDestino,
     'Status': (STATUS[i.status] || {}).label, 'Última pendência': i.ultPendencia || '', 'Descrição pendência': i.ultPendDescricao || '', 'Data última pendência': fmtData(i.ultPendData), 'Local pendência': i.ultPendLocal || '', 'Qtd. pendências': i.qtdPendencias || 0, 'Última ocorrência': i.ultOcorrencia || i.mensagem || '', 'Descrição': i.ultDescricao || '',
     'Data última ocorrência': fmtData(i.ultData), 'Local': i.ultLocal, 'Dias parado': i.diasParado ?? '', 'Dias em trânsito': i.diasTotal ?? '',
-    'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtData(i.emissao), 'Emissão CT-e': fmtData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtDia(i.prevCliente), 'Prev. transportadora': fmtDia(i.prevISO), 'Dias de atraso': i.atraso || '', 'Atraso cliente (dias, em aberto)': i.atrasoCliente || '', 'Data do pedido': fmtDia(i.dataPedido), 'Saída da NF': fmtDia(i.saidaNF), 'Entrada na expedição': fmtDia(i.entradaExpedicao), 'Data do romaneio': fmtDia(i.dataRomaneio), 'Agendamento': i.agendamento ? fmtData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtData(i.consultadoEm),
+    'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtData(i.emissao), 'Emissão CT-e': fmtData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtDia(i.prevCliente), 'Prev. transportadora': fmtDia(i.prevISO), 'Dias de atraso': i.atraso || '', 'Atraso cliente (dias, em aberto)': i.atrasoCliente || '', 'Data do pedido': fmtDia(i.dataPedido), 'Saída da NF': fmtDia(i.saidaNF), 'Entrada na expedição': fmtDia(i.entradaExpedicao), 'Data do romaneio': fmtDia(i.dataRomaneio), 'Agendamento': i.agendamento ? fmtData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtData(i.consultadoEm), 'Finalização': i.resolvido ? ((FINALIZACOES.find((f) => f.k === i.resolvido.tipo) || {}).label || i.resolvido.tipo) : '', 'Finalizado por': i.resolvido?.por || '', 'Finalizado em': i.resolvido ? fmtData(i.resolvido.em) : '', 'Obs. finalização': i.resolvido?.obs || '', 'Status do rastreio': i.resolvido && STATUS[i.statusRastreio] ? STATUS[i.statusRastreio].label : '',
   }));
   const ws = XLSX.utils.json_to_sheet(linhas);
   ws['!cols'] = Object.keys(linhas[0]).map((k) => ({ wch: Math.min(45, Math.max(10, k.length + 2, ...linhas.map((l) => String(l[k] ?? '').length))) }));
