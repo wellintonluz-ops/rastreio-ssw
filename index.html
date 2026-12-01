@@ -516,7 +516,8 @@ function aplicarBalde(doc) {
   // NFs que estavam neste balde e foram removidas por outra pessoa
   for (const it of itensPorId.values()) if (it._balde === doc.id && it._salvo && !noBalde.has(it.id)) itensPorId.delete(it.id);
 }
-function reconstruirLista() { itens = Array.from(itensPorId.values()); }
+let visiveis = [];  // itens menos os que ficam só salvos (Magalu Full)
+function reconstruirLista() { itens = Array.from(itensPorId.values()); visiveis = itens.filter((i) => !ocultaNoPainel(i)); }
 
 /* --- Nomes das transportadoras (webservice manda só o CNPJ) ---
    Tabela em rastreio_config/transportadoras: 1 leitura ao abrir; CNPJ novo = 1 consulta + 1 gravação. */
@@ -847,8 +848,9 @@ function atualizarStatusBase(estado, msg) {
   if (estado === 'carregando') { el.textContent = 'Base: carregando…'; el.className = base + 'bg-slate-800 text-slate-300'; return; }
   if (estado === 'salvando') { el.textContent = 'Base: salvando…'; el.className = base + 'bg-blue-500/20 text-blue-300'; return; }
   if (estado === 'erro') { el.textContent = 'Base: erro'; el.title = msg || ''; el.className = base + 'bg-red-500/20 text-red-300'; return; }
-  el.textContent = `Base: ${itens.length.toLocaleString('pt-BR')} NFs` + (baseCarregada ? '' : ' (cache)');
-  el.title = 'Base compartilhada no Firebase. Só os dados alterados são lidos/gravados.';
+  const ocultas = itens.length - itens.filter((i) => !ocultaNoPainel(i)).length;
+  el.textContent = `Base: ${(itens.length - ocultas).toLocaleString('pt-BR')} NFs` + (baseCarregada ? '' : ' (cache)');
+  el.title = 'Base compartilhada no Firebase. Só os dados alterados são lidos/gravados.' + (ocultas ? `\n+ ${ocultas.toLocaleString('pt-BR')} NF(s) ${OCULTAS_ROTULO} salvas no Firebase, fora do painel.` : '');
   el.className = base + 'bg-emerald-500/20 text-emerald-300';
 }
 
@@ -943,13 +945,20 @@ function transpIgnorada(d) {
   const raiz = soDig(d.cnpjTranspNF || '').slice(0, 8);
   return TRANSP_IGNORADAS.find((t) => (raiz && raiz === t.raiz) || t.nome.test(d.transportadora || '')) || null;
 }
+// NFs salvas na base mas fora do painel: Magalu Full (série 4 / operador MAGALU LOG). Se a transportadora mandar ocorrência pela integração, aparece.
+const serieDaNF = (it) => { const c = soDig(it.chave); return c.length === 44 ? Number(c.slice(22, 25)) : null; };
+function ocultaNoPainel(it) {
+  if (temIntegracao(it)) return false;
+  return serieDaNF(it) === 4 || /MAGALU\s+LOG/i.test(it.transpXmlAlt || '');
+}
+const OCULTAS_ROTULO = 'Magalu Full (série 4)';
 // NF tem dados da integração (ocorrências enviadas pela transportadora via SSW2181)?
 const temIntegracao = (it) => (it.qtdWS || 0) > 0 || it.origem === 'ssw';
 const temXml = (it) => !!it.xmlEm || it.origem === 'xml';
 // Importa sem duplicar: mesma chave = mesmo registro. Se algum dado mudou, atualiza só ele.
 // detalhe: uma linha por NF do arquivo, dizendo se ela casou com dados da integração
 function adicionarItens(lista, origem = 'manual') {
-  let novos = 0, atualizados = 0, iguais = 0, repetidosNoArquivo = 0, convertidos = 0, foraDoPeriodo = 0, ignoradas = 0;
+  let novos = 0, atualizados = 0, iguais = 0, repetidosNoArquivo = 0, convertidos = 0, foraDoPeriodo = 0, ignoradas = 0, ocultas = 0;
   const ids = [], vistos = new Set(), detalhe = [];
   const agoraISO = new Date().toISOString();
   for (const d of lista) {
@@ -982,16 +991,18 @@ function adicionarItens(lista, origem = 'manual') {
       itensPorId.set(cand.id, cand); novos++; ids.push(cand.id);
       ex = cand; situacao = 'nova';
     }
+    if (ocultaNoPainel(ex)) { ocultas++; ids.pop(); continue; } // fica salva no Firebase, mas fora do painel e da consulta
     detalhe.push({ id: ex.id, situacao, vinculada: temIntegracao(ex) });
   }
   reconstruirLista(); salvar(); render();
-  return { ids, novos, atualizados, iguais, repetidosNoArquivo, convertidos, foraDoPeriodo, ignoradas, detalhe };
+  return { ids, novos, atualizados, iguais, repetidosNoArquivo, convertidos, foraDoPeriodo, ignoradas, ocultas, detalhe };
 }
 function resumoImportacao(r) {
   return `${r.novos} NF(s) nova(s)` + (r.atualizados ? `, ${r.atualizados} já existiam e foram atualizadas` : '') +
     (r.iguais ? `, ${r.iguais} já existiam sem mudança (não duplicadas)` : '') + (r.repetidosNoArquivo ? `, ${r.repetidosNoArquivo} repetida(s) no próprio arquivo` : '') +
     (r.foraDoPeriodo ? `, ${r.foraDoPeriodo} ignorada(s) por serem emitidas antes de ${IMPORTAR_A_PARTIR_DE.split('-').reverse().join('/')}` : '') +
-    (r.ignoradas ? `, ${r.ignoradas} ignorada(s) por serem da ${TRANSP_IGNORADAS.map((t) => t.rotulo).join(' / ')}` : '');
+    (r.ignoradas ? `, ${r.ignoradas} ignorada(s) por serem da ${TRANSP_IGNORADAS.map((t) => t.rotulo).join(' / ')}` : '') +
+    (r.ocultas ? `. ${r.ocultas} ${r.ocultas > 1 ? 'são' : 'é'} ${OCULTAS_ROTULO}: ${r.ocultas > 1 ? 'ficam salvas' : 'fica salva'} no Firebase, mas não ${r.ocultas > 1 ? 'aparecem' : 'aparece'} no painel` : '');
 }
 async function registrarImportacao(arquivos, lidas, r, rel) {
   try {
@@ -1463,7 +1474,7 @@ async function rodarAuto() {
   autoProxima = Date.now() + AUTO_INTERVALO;
   const agora = Date.now();
   // todas as NFs em aberto: só as entregues ficam de fora
-  const alvo = itens.filter((i) => !STATUS_FINAL.has(i.status));
+  const alvo = visiveis.filter((i) => !STATUS_FINAL.has(i.status));
   if (!alvo.length) { chipAuto(`em dia · próxima ${horaCurta(autoProxima)}`); return; }
   if (!(await pegarTravaAuto())) { autoProxima = Date.now() + 5 * 60000; chipAuto(`outro computador está atualizando · tento de novo ${horaCurta(autoProxima)}`); return; }
   autoRodando = `atualizando ${alvo.length.toLocaleString('pt-BR')} NFs agora…`; chipAuto();
@@ -1973,7 +1984,7 @@ function dataReferencia(i) {
 let assinaturaTransp = '';
 function atualizarOpcoesTransp() {
   const cont = new Map(), nomes = new Map();
-  for (const i of itens) {
+  for (const i of visiveis) {
     const k = grupoTransp(i); cont.set(k, (cont.get(k) || 0) + 1);
     if (!nomes.has(k)) nomes.set(k, new Map());
     const n = limparNomeTransp(i.transportadora || nomeTransportadora(i)); if (n) nomes.get(k).set(n, (nomes.get(k).get(n) || 0) + 1);
@@ -2032,13 +2043,14 @@ function tipoPendencia(p) {
 let filtroTranspM = null, filtroPendM = null;
 function atualizarOpcoesPend() {
   const cont = new Map(); let sem = 0;
-  for (const i of itens) { const t = tipoPendencia(i.ultPendencia); if (t) cont.set(t, (cont.get(t) || 0) + 1); else sem++; }
+  for (const i of visiveis) { const t = tipoPendencia(i.ultPendencia); if (t) cont.set(t, (cont.get(t) || 0) + 1); else sem++; }
   const ops = [...cont.entries()].map(([k, q]) => [k, k, q]).sort((a, b) => b[2] - a[2] || a[1].localeCompare(b[1], 'pt-BR'));
-  filtroPendM.opcoes([['__qualquer', '(qualquer pendência)', itens.length - sem], ...ops, ['__sem', '(sem pendência)', sem]]);
+  filtroPendM.opcoes([['__qualquer', '(qualquer pendência)', visiveis.length - sem], ...ops, ['__sem', '(sem pendência)', sem]]);
 }
 let selecionadas = new Set(), idsFiltrados = [];  // NFs marcadas na tabela / NFs do filtro atual
 function render() {
   itens.forEach(calcularDerivados);
+  visiveis = itens.filter((i) => !ocultaNoPainel(i));
   // Filtros (todos menos o status, que é o clique no card)
   const q = norm(document.getElementById('busca').value);
   const parado = Number(document.getElementById('filtroParado').value);
@@ -2049,7 +2061,7 @@ function render() {
   atualizarOpcoesPend();
   const pend = filtroPendM.valores;
   const per = intervaloPeriodo();
-  const semStatus = itens.filter((i) => {
+  const semStatus = visiveis.filter((i) => {
     if (per.de || per.ate) { const dRef = dataReferencia(i); if (dRef && per.de && dRef < per.de) return false; if (dRef && per.ate && dRef > per.ate) return false; }
     if (transp.size && !transp.has(grupoTransp(i))) return false;
     if (pend.size) { const t = tipoPendencia(i.ultPendencia); if (!(pend.has(t) || (t && pend.has('__qualquer')) || (!t && pend.has('__sem')))) return false; }
@@ -2071,7 +2083,7 @@ function render() {
   const cont = {}; for (const k of Object.keys(STATUS)) cont[k] = 0;
   naFaixa.forEach((i) => cont[i.status] = (cont[i.status] || 0) + 1);
   const totalF = naFaixa.length;
-  const filtrando = totalF !== itens.length;
+  const filtrando = totalF !== visiveis.length;
   const contP = { p13: 0, p46: 0, p7: 0 }; noStatus.forEach((i) => { const f = faixaParado(i); if (f) contP[f]++; });
   const cards = [
     ['', filtrando ? 'Total no filtro' : 'Total', totalF, 'text-slate-800'],
@@ -2089,7 +2101,7 @@ function render() {
     <button data-kpi="${k}" class="chip text-left bg-white rounded-xl shadow-sm p-4 border-2 ${filtroStatus === k ? 'border-blue-500' : 'border-transparent'} hover:border-slate-300">
       <div class="text-xs text-slate-500">${l}</div>
       <div class="text-2xl font-semibold ${c}">${nBR(v)}</div>
-      ${k && totalF ? `<div class="text-xs text-slate-400">${Math.round((v / totalF) * 100)}%</div>` : `<div class="text-xs ${filtrando ? 'text-slate-400' : 'text-transparent'}">${filtrando ? 'de ' + nBR(itens.length) + ' na base' : '.'}</div>`}
+      ${k && totalF ? `<div class="text-xs text-slate-400">${Math.round((v / totalF) * 100)}%</div>` : `<div class="text-xs ${filtrando ? 'text-slate-400' : 'text-transparent'}">${filtrando ? 'de ' + nBR(visiveis.length) + ' no painel' : '.'}</div>`}
     </button>`).join('');
   document.querySelectorAll('[data-kpi]').forEach((b) => b.onclick = () => { filtroStatus = filtroStatus === b.dataset.kpi ? '' : b.dataset.kpi; pagina = 1; render(); });
   const base = noStatus.length;
@@ -2123,10 +2135,10 @@ function render() {
   idsFiltrados = lista.map((i) => i.id);
   window.__filtrados = lista.slice();
   lista = lista.slice(ini, ini + POR_PAGINA);
-  document.getElementById('contagem').textContent = `${totalFiltrado} de ${itens.length}`;
+  document.getElementById('contagem').textContent = `${totalFiltrado} de ${visiveis.length}`;
   renderPaginacao(totalFiltrado, totalPaginas, ini);
   atualizarBarraSel();
-  document.getElementById('vazio').classList.toggle('hidden', itens.length > 0);
+  document.getElementById('vazio').classList.toggle('hidden', visiveis.length > 0);
   document.getElementById('tbody').innerHTML = lista.map((i) => {
     const alerta = i.diasParado != null && i.diasParado >= 3 ? 'text-red-600 font-semibold' : '';
     const pendAtual = ['ocorrencia', 'devolucao'].includes(i.status);
@@ -2306,8 +2318,8 @@ document.getElementById('btnConfirmarAdd').onclick = () => {
   document.getElementById('modalAdd').classList.add('hidden');
   if (document.getElementById('chkConsultarAgora').checked) consultar(r.ids);
 };
-document.getElementById('btnAtualizarPend').onclick = () => consultar(itens.filter((i) => !STATUS_FINAL.has(i.status)).map((i) => i.id), { registrar: true });
-document.getElementById('btnAtualizarTodas').onclick = () => consultar(itens.map((i) => i.id), { registrar: true });
+document.getElementById('btnAtualizarPend').onclick = () => consultar(visiveis.filter((i) => !STATUS_FINAL.has(i.status)).map((i) => i.id), { registrar: true });
+document.getElementById('btnAtualizarTodas').onclick = () => consultar(visiveis.map((i) => i.id), { registrar: true });
 // Seleção: marque NFs (ou todas do filtro pelo cabeçalho) e atualize só elas
 function atualizarBarraSel() {
   for (const id of [...selecionadas]) if (!itensPorId.has(id)) selecionadas.delete(id);
