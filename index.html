@@ -799,6 +799,9 @@ async function gravarAlteracoes(aoProgredir) {
 }
 function regravarDepois() { clearTimeout(gravacaoT); gravacaoT = setTimeout(() => gravarAlteracoes(), 1500); }
 // avisa antes de fechar a página se ainda há NFs sem gravar ou consulta em andamento
+window.addEventListener('pagehide', () => {
+  if (consultaAuto && db) db.collection(COL_CONFIG).doc('autoRastreio').set({ ate: 0 }, { merge: true }).catch(() => {});
+});
 window.addEventListener('beforeunload', (e) => {
   if (gravando || consultando || itens.some((it) => empacotar(it) !== it._salvo)) { e.preventDefault(); e.returnValue = ''; }
 });
@@ -1401,7 +1404,7 @@ async function pegarTravaAuto() {
       const d = await tx.get(ref); const x = d.exists ? d.data() : {};
       const agora = Date.now();
       if (x.ate && x.ate > agora && x.por !== usuario.email + '|' + sessaoId) return false;
-      tx.set(ref, { por: usuario.email + '|' + sessaoId, ate: agora + 50 * 60000, em: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      tx.set(ref, { por: usuario.email + '|' + sessaoId, ate: agora + 5 * 60000, em: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
       return true;
     });
   } catch (e) { console.warn('[Auto] trava', e); return false; }
@@ -1413,9 +1416,10 @@ async function rodarAuto() {
   // todas as NFs em aberto: só as entregues ficam de fora
   const alvo = itens.filter((i) => !STATUS_FINAL.has(i.status));
   if (!alvo.length) { chipAuto(`em dia · próxima ${horaCurta(autoProxima)}`); return; }
-  if (!(await pegarTravaAuto())) { chipAuto(`outro computador está atualizando · próxima ${horaCurta(autoProxima)}`); return; }
+  if (!(await pegarTravaAuto())) { autoProxima = Date.now() + 5 * 60000; chipAuto(`outro computador está atualizando · tento de novo ${horaCurta(autoProxima)}`); return; }
   autoRodando = `atualizando ${alvo.length.toLocaleString('pt-BR')} NFs agora…`; chipAuto();
-  try { await consultar(alvo.map((i) => i.id), { auto: true }); } finally { autoRodando = ''; }
+  const renovar = setInterval(() => db.collection(COL_CONFIG).doc('autoRastreio').set({ ate: Date.now() + 5 * 60000 }, { merge: true }).catch(() => {}), 2 * 60000);
+  try { await consultar(alvo.map((i) => i.id), { auto: true }); } finally { autoRodando = ''; clearInterval(renovar); }
   chipAuto();
 }
 function iniciarAuto() {
