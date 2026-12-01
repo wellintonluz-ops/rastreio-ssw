@@ -19,6 +19,13 @@
   th.sortable { cursor: pointer; user-select: none; }
   th.sortable:hover { color: #0f172a; }
   .drawer { transition: transform .2s ease; }
+.multi { position: relative; }
+.multi-btn { border: 1px solid #cbd5e1; border-radius: .5rem; padding: .3rem .5rem; font-size: .875rem; background: #fff; min-width: 120px; max-width: 240px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.multi-btn.ativo { border-color: #3b82f6; background: #eff6ff; color: #1d4ed8; }
+.multi-painel { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; width: 340px; background: #fff; border: 1px solid #e2e8f0; border-radius: .75rem; box-shadow: 0 10px 25px rgba(15,23,42,.15); }
+.multi-lista { max-height: 320px; overflow-y: auto; }
+.multi-lista label { display: flex; gap: .5rem; align-items: flex-start; padding: .3rem .75rem; cursor: pointer; font-size: .8rem; color: #334155; }
+.multi-lista label:hover { background: #f8fafc; }
 </style>
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen">
@@ -117,15 +124,17 @@
           de <input type="date" id="periodoDe" class="border border-slate-300 rounded-lg px-2 py-1 text-sm">
           até <input type="date" id="periodoAte" class="border border-slate-300 rounded-lg px-2 py-1 text-sm">
         </span>
-        <label class="text-sm text-slate-600 flex items-center gap-2" title="Filiais da mesma empresa ficam juntas (mesma raiz de CNPJ)">Transportadora
-          <select id="filtroTransp" class="border border-slate-300 rounded-lg px-2 py-1.5 text-sm max-w-[240px]"><option value="">Todas</option></select>
-        </label>
+        <div class="text-sm text-slate-600 flex items-center gap-2" title="Filiais da mesma empresa ficam juntas (mesma raiz de CNPJ). Dá para marcar mais de uma.">Transportadora
+          <div id="filtroTransp" class="multi"></div>
+        </div>
+        <div class="text-sm text-slate-600 flex items-center gap-2" title="Tipo da última pendência registrada na NF. Dá para marcar mais de um tipo. O mesmo tipo com códigos diferentes entre transportadoras fica junto.">Pendência
+          <div id="filtroTipoPend" class="multi"></div>
+        </div>
         <label class="text-sm text-slate-600 flex items-center gap-2">Parado há mais de
           <select id="filtroParado" class="border border-slate-300 rounded-lg px-2 py-1.5 text-sm">
             <option value="0">—</option><option value="2">2 dias</option><option value="3">3 dias</option><option value="5">5 dias</option><option value="7">7 dias</option>
           </select>
         </label>
-        <label class="text-sm text-slate-600 flex items-center gap-2"><input type="checkbox" id="filtroPend"> Só com pendência</label>
         <label class="text-sm text-slate-600 flex items-center gap-2" title="Atraso cliente: NF ainda em aberto (não entregue) depois da Previsão Cliente (relatório de vendas, coluna M; na falta, a do XML). Devoluções ficam de fora.">Atraso
           <select id="filtroAtraso" class="border border-slate-300 rounded-lg px-2 py-1.5 text-sm">
             <option value="">Todas</option><option value="cliente">Atraso cliente (em aberto)</option><option value="todas">Qualquer atraso (inclui entregues com atraso)</option>
@@ -715,8 +724,8 @@ function renderIntegradas() {
 }
 function verNFsTransportadora(cnpj) {
   const c = soDig(cnpj);
-  if (c.length === 8) { document.getElementById('busca').value = ''; atualizarOpcoesTransp(); document.getElementById('filtroTransp').value = 'R' + c; }
-  else { document.getElementById('filtroTransp').value = ''; document.getElementById('busca').value = cnpj; }
+  if (c.length === 8) { document.getElementById('busca').value = ''; atualizarOpcoesTransp(); filtroTranspM.definir(['R' + c]); }
+  else { filtroTranspM.definir([]); document.getElementById('busca').value = cnpj; }
   pagina = 1; mudarAba('entregas'); render();
 }
 
@@ -1979,9 +1988,53 @@ function atualizarOpcoesTransp() {
   const assin = ops.map((o) => o.join('|')).join(';');
   if (assin === assinaturaTransp) return;
   assinaturaTransp = assin;
-  const sel = document.getElementById('filtroTransp'), atual = sel.value;
-  sel.innerHTML = '<option value="">Todas</option>' + ops.map(([k, r, q]) => `<option value="${esc(k)}">${esc(r)} (${q.toLocaleString('pt-BR')})</option>`).join('');
-  sel.value = ops.some((o) => o[0] === atual) ? atual : '';
+  filtroTranspM.opcoes(ops);
+}
+/* --- Filtro de múltipla escolha (transportadora, tipo de pendência) --- */
+class FiltroMulti {
+  constructor(id, { vazio = 'Todas', plural = 'selecionadas', onChange } = {}) {
+    this.el = document.getElementById(id); this.vazio = vazio; this.plural = plural; this.onChange = onChange;
+    this.sel = new Set(); this.ops = []; this.assin = ''; this.busca = '';
+    this.el.innerHTML = '<button type="button" class="multi-btn"></button><div class="multi-painel hidden"><div class="p-2 border-b border-slate-100 flex gap-2"><input type="search" placeholder="Procurar…" class="flex-1 border border-slate-300 rounded px-2 py-1 text-xs"><button type="button" data-limpar class="text-xs text-blue-600 hover:underline px-1">Limpar</button></div><div class="multi-lista py-1"></div></div>';
+    this.btn = this.el.querySelector('.multi-btn'); this.painel = this.el.querySelector('.multi-painel'); this.lista = this.el.querySelector('.multi-lista');
+    this.btn.onclick = (e) => { e.stopPropagation(); const abrir = this.painel.classList.contains('hidden'); document.querySelectorAll('.multi-painel').forEach((p) => p.classList.add('hidden')); if (abrir) { this.painel.classList.remove('hidden'); this.painel.querySelector('input').focus(); } };
+    this.painel.onclick = (e) => e.stopPropagation();
+    this.painel.querySelector('input').oninput = (e) => { this.busca = norm(e.target.value); this.desenharLista(); };
+    this.painel.querySelector('[data-limpar]').onclick = () => { this.sel.clear(); this.mudou(); };
+    this.lista.onchange = (e) => { const k = e.target.dataset.k; if (k == null) return; e.target.checked ? this.sel.add(k) : this.sel.delete(k); this.mudou(); };
+    this.desenharBotao();
+  }
+  opcoes(ops) { // [[chave, rótulo, quantidade]]
+    const assin = ops.map((o) => o.join('|')).join(';'); if (assin === this.assin) return; this.assin = assin; this.ops = ops;
+    const existe = new Set(ops.map((o) => o[0])); for (const k of [...this.sel]) if (!existe.has(k)) this.sel.delete(k);
+    this.desenharLista(); this.desenharBotao();
+  }
+  definir(chaves) { this.sel = new Set(chaves); this.desenharLista(); this.desenharBotao(); }
+  get valores() { return this.sel; }
+  mudou() { this.desenharLista(); this.desenharBotao(); this.onChange && this.onChange(); }
+  desenharBotao() {
+    const n = this.sel.size, um = n === 1 ? (this.ops.find((o) => o[0] === [...this.sel][0]) || [])[1] : '';
+    this.btn.textContent = !n ? this.vazio : n === 1 ? (um || '1 ' + this.plural.replace(/s$/, '')) : `${n} ${this.plural}`;
+    this.btn.title = n ? this.ops.filter((o) => this.sel.has(o[0])).map((o) => o[1]).join('\n') : this.vazio;
+    this.btn.classList.toggle('ativo', n > 0);
+  }
+  desenharLista() {
+    const vis = this.ops.filter((o) => !this.busca || norm(o[1]).includes(this.busca));
+    vis.sort((a, b) => this.sel.has(b[0]) - this.sel.has(a[0]));
+    this.lista.innerHTML = vis.length ? vis.map(([k, r, q]) => `<label><input type="checkbox" class="mt-0.5" data-k="${esc(k)}" ${this.sel.has(k) ? 'checked' : ''}><span class="flex-1">${esc(r)}</span><span class="text-slate-400">${Number(q).toLocaleString('pt-BR')}</span></label>`).join('') : '<div class="px-3 py-2 text-xs text-slate-400">Nada encontrado</div>';
+  }
+}
+document.addEventListener('click', () => document.querySelectorAll('.multi-painel').forEach((p) => p.classList.add('hidden')));
+// tipo da pendência sem o código (o mesmo tipo tem códigos diferentes em cada transportadora)
+function tipoPendencia(p) {
+  return String(p || '').replace(/\s*\(\d{1,3}\)\s*$/, '').replace(/^\s*\d{1,3}\s*-\s*/, '').replace(/[\s:.-]+$/, '').replace(/\s+/g, ' ').trim().toUpperCase();
+}
+let filtroTranspM = null, filtroPendM = null;
+function atualizarOpcoesPend() {
+  const cont = new Map(); let sem = 0;
+  for (const i of itens) { const t = tipoPendencia(i.ultPendencia); if (t) cont.set(t, (cont.get(t) || 0) + 1); else sem++; }
+  const ops = [...cont.entries()].map(([k, q]) => [k, k, q]).sort((a, b) => b[2] - a[2] || a[1].localeCompare(b[1], 'pt-BR'));
+  filtroPendM.opcoes([['__qualquer', '(qualquer pendência)', itens.length - sem], ...ops, ['__sem', '(sem pendência)', sem]]);
 }
 let selecionadas = new Set(), idsFiltrados = [];  // NFs marcadas na tabela / NFs do filtro atual
 function render() {
@@ -1989,17 +2042,18 @@ function render() {
   // Filtros (todos menos o status, que é o clique no card)
   const q = norm(document.getElementById('busca').value);
   const parado = Number(document.getElementById('filtroParado').value);
-  const soPend = document.getElementById('filtroPend').checked;
   const filtroAtr = document.getElementById('filtroAtraso').value;
   const vinc = document.getElementById('filtroVinculo').value;
   atualizarOpcoesTransp();
-  const transp = document.getElementById('filtroTransp').value;
+  const transp = filtroTranspM.valores;
+  atualizarOpcoesPend();
+  const pend = filtroPendM.valores;
   const per = intervaloPeriodo();
   const semStatus = itens.filter((i) => {
     if (per.de || per.ate) { const dRef = dataReferencia(i); if (dRef && per.de && dRef < per.de) return false; if (dRef && per.ate && dRef > per.ate) return false; }
-    if (transp && grupoTransp(i) !== transp) return false;
+    if (transp.size && !transp.has(grupoTransp(i))) return false;
+    if (pend.size) { const t = tipoPendencia(i.ultPendencia); if (!(pend.has(t) || (t && pend.has('__qualquer')) || (!t && pend.has('__sem')))) return false; }
     if (parado && !(i.diasParado != null && i.diasParado > parado)) return false;
-    if (soPend && !i.ultPendencia) return false;
     if (filtroAtr === 'todas' && !(i.atraso > 0)) return false;
     if (filtroAtr === 'cliente' && !(i.atrasoCliente > 0)) return false;
     if (vinc) { const x = temXml(i), w = temIntegracao(i); if (vinc === 'ambos' ? !(x && w) : vinc === 'soxml' ? !(x && !w) : !(w && !x)) return false; }
@@ -2117,7 +2171,6 @@ document.querySelectorAll('th.sortable').forEach((th) => th.onclick = () => {
 const renderPag1 = () => { pagina = 1; render(); };
 document.getElementById('busca').oninput = renderPag1;
 document.getElementById('filtroParado').onchange = renderPag1;
-document.getElementById('filtroPend').onchange = renderPag1;
 document.getElementById('filtroAtraso').onchange = renderPag1;
 document.getElementById('filtroVinculo').onchange = renderPag1;
 document.getElementById('filtroPeriodo').value = periodo.p;
@@ -2142,7 +2195,8 @@ const aoMudarDatas = () => {
 };
 document.getElementById('periodoDe').onchange = aoMudarDatas;
 document.getElementById('periodoAte').onchange = aoMudarDatas;
-document.getElementById('filtroTransp').onchange = renderPag1;
+filtroTranspM = new FiltroMulti('filtroTransp', { vazio: 'Todas', plural: 'transportadoras', onChange: renderPag1 });
+filtroPendM = new FiltroMulti('filtroTipoPend', { vazio: 'Todas', plural: 'tipos', onChange: renderPag1 });
 
 function renderPaginacao(total, totalPaginas, ini) {
   const el = document.getElementById('paginacao');
