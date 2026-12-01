@@ -1478,7 +1478,7 @@ async function rodarAuto() {
   autoProxima = Date.now() + AUTO_INTERVALO;
   const agora = Date.now();
   // todas as NFs em aberto: só as entregues ficam de fora
-  const alvo = visiveis.filter((i) => !STATUS_FINAL.has(i.status) || (i.status === 'entregue' && !i.dataEntrega && !i.semDataEntrega));
+  const alvo = visiveis.filter((i) => !STATUS_FINAL.has(i.status) || (i.status === 'entregue' && !i.dataEntrega && (i.semDataEntrega || 0) < 2));
   if (!alvo.length) { chipAuto(`em dia · próxima ${horaCurta(autoProxima)}`); return; }
   if (!(await pegarTravaAuto())) { autoProxima = Date.now() + 5 * 60000; chipAuto(`outro computador está atualizando · tento de novo ${horaCurta(autoProxima)}`); return; }
   autoRodando = `atualizando ${alvo.length.toLocaleString('pt-BR')} NFs agora…`; chipAuto();
@@ -1630,12 +1630,13 @@ function anotarPrevisaoTransp(it, eventos) {
     if (p && (!it.previsaoTranspEm || (e.dataISO || '') >= it.previsaoTranspEm)) { it.previsaoTransp = p; it.previsaoTranspEm = e.dataISO || ''; }
   }
 }
-// Data de entrega: a da ocorrência de entrega (não a última ocorrência — depois dela costumam vir "comprovante anexado",
-// "previsão atualizada"…). Se houver várias entregas seguidas, vale a primeira; se a entrega foi estornada e refeita, a nova.
+// Data de entrega: a da ocorrência que levou a NF para Entregue (não a última ocorrência — depois dela podem vir
+// "comprovante anexado", "indenização em análise", "destinatário desconhecido"… que não tiram a NF de Entregue).
+// Segue a mesma regra do status: só estorno/devolução tiram de Entregue; se a entrega for refeita, vale a nova.
 function dataDaEntrega(eventos) {
-  let ini = '';
-  for (const e of eventos) { const c = classificar(e); if (c === 'entregue') { if (!ini) ini = e.dataISO || ''; } else if (c !== 'info') ini = ''; }
-  return ini;
+  let st = '', ini = ''; const ctx = {};
+  for (const e of eventos) { const novo = proximoStatus(st, e, ctx); if (novo === 'entregue' && st !== 'entregue') ini = e.dataISO || ''; st = novo; }
+  return st === 'entregue' ? ini : '';
 }
 function aplicarEventosWS(it, eventos) {
   anotarEmissaoCte(it, eventos); anotarPrevisaoTransp(it, eventos);
@@ -1707,7 +1708,7 @@ function recalcular(it) {
   it.ultPendLocal = up ? up.local : '';
   it.qtdWS = ws.length;
   if (ult) { it.status = statusDosEventos(eventos); it.emDevolucao = !!statusDosEventos.ultimoCtx.dev; it.mensagem = ''; }
-  if (ult && it.status === 'entregue') { const de = dataDaEntrega(eventos); if (de) { it.dataEntrega = de; delete it.semDataEntrega; } else if (!it.dataEntrega) it.semDataEntrega = 1; }
+  if (ult && it.status === 'entregue') { const de = dataDaEntrega(eventos); if (de) { it.dataEntrega = de; delete it.semDataEntrega; } else if (!it.dataEntrega) it.semDataEntrega = 2; }
   // nada na integração e nada no rastreio do SSW: a transportadora ainda não emitiu o CT-e desta NF
   else if (it.erroApi) { it.status = /nenhum|nao localiz|não localiz|not found/i.test(it.erroApi) ? (temIntegracao(it) ? 'nao_localizado' : 'sem_cte') : 'erro'; it.mensagem = it.erroApi; }
 }
