@@ -1030,11 +1030,11 @@ function mapearColunas(cabecalho) {
 // XML sem transportadora: tenta o operador logístico (informações complementares), o marketplace (intermediador) ou marca que não há transporte
 const MARKETPLACES = { '03007331': 'Mercado Livre', '35635824': 'Shopee', '47960950': 'Magalu', '15436940': 'Amazon', '33014556': 'Americanas', '09339936': 'Via (Casas Bahia)', '05570714': 'Leroy Merlin', '18552346': 'Madeira Madeira' };
 function transpAlternativaXml(inf, t) {
-  const cpl = t(inf, 'infCpl'), natOp = t(inf, 'natOp'), mod = t(inf, 'modFrete');
-  const op = cpl.match(/operador\s+log[ií]stico\s*:?\s*(?:\d+\s*-\s*)?([^,;]+?)\s*(?:,|\bCNPJ\b|$)/i);
-  if (op && op[1].trim().length > 2) return op[1].trim();
+  const cpl = t(inf, 'infCpl'), natOp = t(inf, 'natOp');
+  if (/remessa\s+simb/i.test(natOp)) return 'Sem transporte (remessa simbólica)';
   if (/nota\s+contra\s+(a\s+)?transportadora/i.test(cpl)) return 'Sem transporte (nota contra transportadora)';
-  if (mod === '9' && /remessa\s+simb/i.test(natOp)) return 'Sem transporte (remessa simbólica)';
+  const op = cpl.match(/operador\s+log[ií]stico\s*:\s*(?:\d+\s*-\s*)?([^,;:]*[a-z][^,;:]*?)\s*(?:,|\bCNPJ\b|$)/i);
+  if (op && op[1].trim().length > 2) return op[1].trim();
   const im = inf.getElementsByTagName('infIntermed')[0];
   if (im) {
     const cnpj = soDig(t(im, 'CNPJ')), id = t(im, 'idCadIntTran');
