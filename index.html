@@ -413,7 +413,7 @@ const LS_PERIODO = 'rastreioSSW.v2.periodo';
 const LS_PERIODO2 = 'rastreioSSW.v2.periodoEmissao'; // { p: preset, de, ate }
 let mesesPeriodo = (() => { try { const v = localStorage.getItem(LS_PERIODO); return v === null ? 3 : Number(v); } catch { return 3; } })(); // 0 = tudo
 const IMPORTAR_A_PARTIR_DE = '2026-11-01'; // importação aceita só NFs emitidas a partir desta data
-const CAMPOS_SALVOS = ['resolvido', 'statusRastreio', 'transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
+const CAMPOS_SALVOS = ['dataEntrega', 'semDataEntrega', 'resolvido', 'statusRastreio', 'transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
   'origem', 'adicionadoEm', 'adicionadoPor', 'status', 'mensagem', 'erroApi', 'ultOcorrencia', 'ultDescricao', 'ultData', 'ultLocal',
   'ultPendencia', 'ultPendDescricao', 'ultPendData', 'ultPendLocal', 'qtdPendencias', 'recebedor', 'agendamento', 'linkComprovante',
   'primData', 'consultadoEm', 'fonte', 'qtdWS', 'cnpjTransp'];
@@ -1246,7 +1246,7 @@ function exportarRelatorioVinculo() {
   for (const [k, g] of Object.entries(ultimoRelatorio.grupos)) for (const { it, situacao } of g) linhas.push({
     'Resultado': VINCULO[k].rot, 'NF': it.nf, 'Chave': it.chave, 'Pedido': it.pedido || '', 'Cliente': it.cliente || '', 'Destino': it.cidadeDestino || '',
     'Transportadora (XML)': it.transportadora || '', 'CNPJ transportadora (XML)': it.cnpjTranspNF || '', 'Transportadora integrada': transpIntegrada(it),
-    'Status': STATUS[it.status]?.label || it.status, 'Última ocorrência': it.ultOcorrencia || '', 'Na importação': { nova: 'Nova', atualizada: 'Atualizada', igual: 'Já estava igual' }[situacao] || '',
+    'Status': STATUS[it.status]?.label || it.status, 'Data de entrega': fmtData(it.dataEntregaVis), 'Última ocorrência': it.ultOcorrencia || '', 'Na importação': { nova: 'Nova', atualizada: 'Atualizada', igual: 'Já estava igual' }[situacao] || '',
   });
   const ws = XLSX.utils.json_to_sheet(linhas), wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Vínculo');
@@ -1478,7 +1478,7 @@ async function rodarAuto() {
   autoProxima = Date.now() + AUTO_INTERVALO;
   const agora = Date.now();
   // todas as NFs em aberto: só as entregues ficam de fora
-  const alvo = visiveis.filter((i) => !STATUS_FINAL.has(i.status));
+  const alvo = visiveis.filter((i) => !STATUS_FINAL.has(i.status) || (i.status === 'entregue' && !i.dataEntrega && !i.semDataEntrega));
   if (!alvo.length) { chipAuto(`em dia · próxima ${horaCurta(autoProxima)}`); return; }
   if (!(await pegarTravaAuto())) { autoProxima = Date.now() + 5 * 60000; chipAuto(`outro computador está atualizando · tento de novo ${horaCurta(autoProxima)}`); return; }
   autoRodando = `atualizando ${alvo.length.toLocaleString('pt-BR')} NFs agora…`; chipAuto();
@@ -1612,7 +1612,7 @@ function preservarMaisRecente(it, ant) {
   }
   if (antAindaPend) it.qtdPendencias = Math.max(it.qtdPendencias || 0, ant.qtdPendencias || 0);
   it.qtdWS = Math.max(it.qtdWS || 0, ant.qtdWS || 0);
-  for (const c of ['recebedor', 'agendamento', 'linkComprovante', 'cnpjTransp']) if (!it[c] && ant[c]) it[c] = ant[c];
+  for (const c of ['recebedor', 'agendamento', 'linkComprovante', 'cnpjTransp', 'dataEntrega']) if (!it[c] && ant[c]) it[c] = ant[c];
   if (ant.primData && (!it.primData || ant.primData < it.primData)) it.primData = ant.primData;
 }
 // Aplica ocorrências novas do webservice sem precisar do histórico completo em memória
@@ -1629,6 +1629,13 @@ function anotarPrevisaoTransp(it, eventos) {
     const p = previsaoNoTexto((e.ocorrencia || '') + ' ' + (e.descricao || ''));
     if (p && (!it.previsaoTranspEm || (e.dataISO || '') >= it.previsaoTranspEm)) { it.previsaoTransp = p; it.previsaoTranspEm = e.dataISO || ''; }
   }
+}
+// Data de entrega: a da ocorrência de entrega (não a última ocorrência — depois dela costumam vir "comprovante anexado",
+// "previsão atualizada"…). Se houver várias entregas seguidas, vale a primeira; se a entrega foi estornada e refeita, a nova.
+function dataDaEntrega(eventos) {
+  let ini = '';
+  for (const e of eventos) { const c = classificar(e); if (c === 'entregue') { if (!ini) ini = e.dataISO || ''; } else if (c !== 'info') ini = ''; }
+  return ini;
 }
 function aplicarEventosWS(it, eventos) {
   anotarEmissaoCte(it, eventos); anotarPrevisaoTransp(it, eventos);
@@ -1649,6 +1656,7 @@ function aplicarEventosWS(it, eventos) {
       if (!e.versao) it.qtdPendencias = (it.qtdPendencias || 0) + 1; // reenvio atualizado não conta de novo
       if (!it.ultPendData || (e.dataISO || '') >= it.ultPendData) { it.ultPendencia = e.ocorrencia; it.ultPendDescricao = e.descricao; it.ultPendData = e.dataISO; it.ultPendLocal = ''; }
     }
+    if (classificar(e) === 'entregue' && it.status === 'entregue' && (statusAntes !== 'entregue' || !it.dataEntrega)) it.dataEntrega = e.dataISO || it.dataEntrega;
     if (e.recebedor) it.recebedor = e.recebedor;
     if (e.link) it.linkComprovante = e.link;
     if (e.agendamento) it.agendamento = e.agendamento;
@@ -1699,6 +1707,7 @@ function recalcular(it) {
   it.ultPendLocal = up ? up.local : '';
   it.qtdWS = ws.length;
   if (ult) { it.status = statusDosEventos(eventos); it.emDevolucao = !!statusDosEventos.ultimoCtx.dev; it.mensagem = ''; }
+  if (ult && it.status === 'entregue') { const de = dataDaEntrega(eventos); if (de) { it.dataEntrega = de; delete it.semDataEntrega; } else if (!it.dataEntrega) it.semDataEntrega = 1; }
   // nada na integração e nada no rastreio do SSW: a transportadora ainda não emitiu o CT-e desta NF
   else if (it.erroApi) { it.status = /nenhum|nao localiz|não localiz|not found/i.test(it.erroApi) ? (temIntegracao(it) ? 'nao_localizado' : 'sem_cte') : 'erro'; it.mensagem = it.erroApi; }
 }
@@ -1929,6 +1938,9 @@ function calcularDerivados(it) {
   // CT-e de retorno (destinatário é o próprio Grupo TBX): entregue = devolvida
   if (it.status === 'entregue' && /^(grupo)?tbx|tbx(industria|importacao|imp)/.test(norm(it.cliente || ''))) it.status = 'devolvido';
   if (it.status === 'devolvido' || it.status === 'resolvido') it.atraso = null;
+  // data de entrega: registros antigos sem ela, mas cuja última ocorrência é a própria entrega
+  if (it.status === 'entregue' && !it.dataEntrega && it.ultData && classificar({ ocorrencia: it.ultOcorrencia || '', descricao: it.ultDescricao || '' }) === 'entregue') it.dataEntrega = it.ultData;
+  it.dataEntregaVis = (it.status === 'entregue' || (it.status === 'resolvido' && it.statusRastreio === 'entregue')) ? (it.dataEntrega || '') : '';
   // atraso cliente: NF ainda em aberto depois da previsão ao cliente; devoluções ficam de fora
   it.atrasoCliente = 0;
   if (it.prevCliente && !STATUS_FINAL.has(it.status) && it.status !== 'devolucao' && !it.emDevolucao) {
@@ -2303,7 +2315,7 @@ function abrirDetalhe(id, buscar = true) {
   const info = [
     ['Cliente', it.cliente], ['Destino', it.cidadeDestino], ['Pedido', it.pedido], 
     ['Transportadora', nomeTransportadora(it) + (it.cnpjTransp && !nomeTransportadora(it).includes(it.cnpjTransp) ? ' · CNPJ ' + it.cnpjTransp : '') + origemNomeTransp(it)], ['Agendamento', it.agendamento ? fmtData(it.agendamento) : ''], ['Emissão da NF', it.emissao ? fmtData(it.emissao) : 'sem XML'], ['Emissão do CT-e', fmtData(it.emissaoCte)], ['Valor NF', it.valor ? 'R$ ' + Number(it.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : ''],
-    ['Remetente', it.cabecalho?.remetente], ['Previsão Cliente', it.prevCliente ? fmtDia(it.prevCliente) + (it.previsaoCliente ? '' : ' (XML)') + (it.atraso > 0 ? ` (${it.atraso}d de atraso)` : '') : ''], ['Prev. transportadora (rastreio)', it.prevISO ? fmtDia(it.prevISO) + (!it.prevCliente && it.atraso > 0 ? ` (${it.atraso}d de atraso)` : '') : ''], ['Data do pedido', fmtDia(it.dataPedido)], ['Saída da NF', fmtDia(it.saidaNF)], ['Entrada na expedição', fmtDia(it.entradaExpedicao)], ['Data do romaneio', fmtDia(it.dataRomaneio)], ['Recebedor', it.recebedor],
+    ['Remetente', it.cabecalho?.remetente], ['Previsão Cliente', it.prevCliente ? fmtDia(it.prevCliente) + (it.previsaoCliente ? '' : ' (XML)') + (it.atraso > 0 ? ` (${it.atraso}d de atraso)` : '') : ''], ['Prev. transportadora (rastreio)', it.prevISO ? fmtDia(it.prevISO) + (!it.prevCliente && it.atraso > 0 ? ` (${it.atraso}d de atraso)` : '') : ''], ['Data do pedido', fmtDia(it.dataPedido)], ['Saída da NF', fmtDia(it.saidaNF)], ['Entrada na expedição', fmtDia(it.entradaExpedicao)], ['Data do romaneio', fmtDia(it.dataRomaneio)], ['Data de entrega', fmtData(it.dataEntregaVis)], ['Recebedor', it.recebedor],
     ['Última pendência', it.ultPendencia ? it.ultPendencia + ' — ' + fmtData(it.ultPendData) + (it.ultPendLocal ? ' · ' + it.ultPendLocal : '') : ''],
     ['Dias em trânsito', it.diasTotal != null ? it.diasTotal + ' dia(s)' : ''], ['Consultado em', fmtData(it.consultadoEm)], ['Fonte', it.fonte],
   ].filter(([, v]) => v);
@@ -2424,7 +2436,7 @@ document.getElementById('btnExportar').onclick = () => {
   if (!base.length) return toast('Nenhuma NF no filtro atual.');
   const linhas = base.map((i) => ({
     'NF': i.nf, 'Pedido': i.pedido, 'Chave NF-e': i.chave, 'Cliente': i.cliente, 'Destino': i.cidadeDestino,
-    'Status': (STATUS[i.status] || {}).label, 'Última pendência': i.ultPendencia || '', 'Descrição pendência': i.ultPendDescricao || '', 'Data última pendência': fmtData(i.ultPendData), 'Local pendência': i.ultPendLocal || '', 'Qtd. pendências': i.qtdPendencias || 0, 'Última ocorrência': i.ultOcorrencia || i.mensagem || '', 'Descrição': i.ultDescricao || '',
+    'Status': (STATUS[i.status] || {}).label, 'Data de entrega': fmtData(i.dataEntregaVis), 'Última pendência': i.ultPendencia || '', 'Descrição pendência': i.ultPendDescricao || '', 'Data última pendência': fmtData(i.ultPendData), 'Local pendência': i.ultPendLocal || '', 'Qtd. pendências': i.qtdPendencias || 0, 'Última ocorrência': i.ultOcorrencia || i.mensagem || '', 'Descrição': i.ultDescricao || '',
     'Data última ocorrência': fmtData(i.ultData), 'Local': i.ultLocal, 'Dias parado': i.diasParado ?? '', 'Dias em trânsito': i.diasTotal ?? '',
     'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtData(i.emissao), 'Emissão CT-e': fmtData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtDia(i.prevCliente), 'Prev. transportadora': fmtDia(i.prevISO), 'Dias de atraso': i.atraso || '', 'Atraso cliente (dias, em aberto)': i.atrasoCliente || '', 'Data do pedido': fmtDia(i.dataPedido), 'Saída da NF': fmtDia(i.saidaNF), 'Entrada na expedição': fmtDia(i.entradaExpedicao), 'Data do romaneio': fmtDia(i.dataRomaneio), 'Agendamento': i.agendamento ? fmtData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtData(i.consultadoEm), 'Finalização': i.resolvido ? ((FINALIZACOES.find((f) => f.k === i.resolvido.tipo) || {}).label || i.resolvido.tipo) : '', 'Finalizado por': i.resolvido?.por || '', 'Finalizado em': i.resolvido ? fmtData(i.resolvido.em) : '', 'Obs. finalização': i.resolvido?.obs || '', 'Status do rastreio': i.resolvido && STATUS[i.statusRastreio] ? STATUS[i.statusRastreio].label : '',
   }));
