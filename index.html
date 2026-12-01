@@ -2036,9 +2036,34 @@ class FiltroMulti {
   }
 }
 document.addEventListener('click', () => document.querySelectorAll('.multi-painel').forEach((p) => p.classList.add('hidden')));
-// tipo da pendência sem o código (o mesmo tipo tem códigos diferentes em cada transportadora)
+// tipo da pendência padronizado: sem o código (muda em cada transportadora), sem acento, abreviações por extenso
+// e grafias diferentes da mesma pendência juntas (ex.: "VEICULO AVARIADO OU SINISTRADO" = "VEICULO AVARIADO/SINISTRADO")
+const PEND_PADRAO = [
+  [/^CTRC BAIXADO ?(OU|\/) ?CANCELADO/, 'CTRC BAIXADO OU CANCELADO'],
+  [/^(DESTINATARIO AUSENTE ?(OU|\/) ?FECHADO|LOCAL DE ENTREGA FECHADO ?(OU|\/) ?AUSENTE|LOCAL DE ENTREGA AUSENTE ?(OU|\/) ?FECHADO)/, 'LOCAL DE ENTREGA FECHADO/AUSENTE'],
+  [/^ENTREGA AGENDADA/, 'ENTREGA AGENDADA'],
+  [/^ENTREGA PREJUDICADA PELO HORARIO/, 'ENTREGA PREJUDICADA PELO HORARIO/TRANSITO'],
+  [/^ESTORNO DE BAIXA/, 'ESTORNO DE BAIXA/ENTREGA'],
+  [/^(MERCADORIA EM DEVOLUCAO|CTRC EM DEVOLUCAO)/, 'MERCADORIA EM DEVOLUCAO'],
+  [/^SOBRA DE (VOLUME ?(OU|\/) ?)?MERCADORIA/, 'SOBRA DE VOLUME/MERCADORIA'],
+  [/^VEICULO AVARIADO ?(OU|\/) ?SINISTRADO/, 'VEICULO AVARIADO/SINISTRADO'],
+  [/DESACORDO (COM|C\/) (O )?PEDIDO/, 'MERCADORIA EM DESACORDO COM O PEDIDO'],
+  [/(RECUSA|IMPOSSIBILITADO).*RECEBER|NAO PODE RECEBER/, 'DESTINATARIO RECUSA/NAO PODE RECEBER'],
+  [/^(MERCADORIA EM INDENIZACAO|INDENIZACAO EM ANALISE)/, 'INDENIZACAO EM ANALISE'],
+  [/^MERCADORIA RETIDA ATE (A )?SEGUNDA ORDEM/, 'MERCADORIA RETIDA ATE SEGUNDA ORDEM'],
+];
+const cachePend = new Map();
 function tipoPendencia(p) {
-  return String(p || '').replace(/\s*\(\d{1,3}\)\s*$/, '').replace(/^\s*\d{1,3}\s*-\s*/, '').replace(/[\s:.-]+$/, '').replace(/\s+/g, ' ').trim().toUpperCase();
+  if (!p) return '';
+  if (cachePend.has(p)) return cachePend.get(p);
+  let t = String(p).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+    .replace(/\s*\(\d{1,3}\)\s*$/, '').replace(/^\s*\d{1,3}\s*-\s*/, '')
+    .replace(/\bMERCAD\b\.?/g, 'MERCADORIA').replace(/\bATEH\b/g, 'ATE').replace(/\bAGUARD\b\.?/g, 'AGUARDANDO')
+    .replace(/\bP\/\s*/g, 'PARA ').replace(/\bC\/\s*/g, 'COM ').replace(/\s*\/\s*/g, '/')
+    .replace(/[\s:.,-]+$/, '').replace(/\s+/g, ' ').trim();
+  for (const [rx, nome] of PEND_PADRAO) if (rx.test(t)) { t = nome; break; }
+  cachePend.set(p, t);
+  return t;
 }
 let filtroTranspM = null, filtroPendM = null;
 function atualizarOpcoesPend() {
