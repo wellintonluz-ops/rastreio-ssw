@@ -91,6 +91,8 @@
       <button id="btnAtualizarTodas" class="px-4 py-2 rounded-lg border border-emerald-600 text-emerald-700 hover:bg-emerald-50 font-medium">⟳ Atualizar todas</button>
       <span id="barraSel" class="hidden items-center gap-2 bg-blue-50 border border-blue-200 rounded-lg px-2 py-1">
         <button id="btnAtualizarSel" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 font-medium"></button>
+        <select id="selFinTipo" class="border border-slate-300 rounded-lg px-2 py-1.5 text-sm bg-white" title="Finalizar as NFs selecionadas"></select>
+        <button id="btnFinalizarSel" class="px-3 py-1.5 rounded-lg bg-teal-600 text-white hover:bg-teal-700 font-medium">Finalizar selecionadas</button>
         <button id="btnLimparSel" class="text-xs text-blue-700 hover:underline px-1">limpar seleção</button>
       </span>
       <button id="btnExportar" title="Exporta as NFs do filtro atual" class="px-4 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 font-medium">⬇ Exportar Excel</button>
@@ -102,7 +104,7 @@
     </section>
 
     <!-- KPIs -->
-    <section id="kpis" class="grid grid-cols-3 md:grid-cols-5 xl:grid-cols-11 gap-3"></section>
+    <section id="kpis" class="grid grid-cols-3 md:grid-cols-5 xl:grid-cols-12 gap-3"></section>
     <section class="flex flex-wrap items-stretch gap-3">
       <div class="flex flex-col justify-center pr-1 text-xs text-slate-500 w-40" title="NFs não entregues (sem contar devoluções), pelos dias desde a última ocorrência (transportadora sem atualizar). Continuam contando também nos cards de status.">Parados sem movimentação<br><span class="text-[11px] text-slate-400">dias desde a última ocorrência</span></div>
       <div id="kpisParado" class="flex-1 grid grid-cols-3 gap-3"></div>
@@ -381,9 +383,15 @@ const LS_WORKER = 'rastreioSSW.v1.worker';
 const LOTE = 12; // itens por chamada ao Worker
 
 // status que encerram a NF: entregue ao cliente ou devolvida ao remetente
-const STATUS_FINAL = new Set(['entregue', 'devolvido', 'resolvido']);
+const STATUS_FINAL = new Set(['entregue', 'devolvido', 'resolvido', 'sac']);
 // finalização manual de NFs com ocorrência/pendência (lista de opções; dá para acrescentar outras depois)
-const FINALIZACOES = [{ k: 'divergencia_resolvida', label: 'Divergência resolvida' }];
+// cada finalização tem o seu status/card. "pode": quais NFs aceitam a opção
+const FINALIZACOES = [
+  { k: 'divergencia_resolvida', label: 'Divergência resolvida', status: 'resolvido', pode: (it) => !STATUS_FINAL.has(it.status) && (it.status === 'ocorrencia' || it.status === 'devolucao' || !!it.ultPendencia) },
+  { k: 'tratativa_sac', label: 'Nota fiscal finalizada - Tratativa pelo SAC', status: 'sac', pode: () => true },
+];
+const STATUS_FINALIZACAO = new Set(FINALIZACOES.map((f) => f.status));
+const statusDaFinalizacao = (r) => ((FINALIZACOES.find((f) => f.k === (r && r.tipo)) || FINALIZACOES[0]).status);
 const STATUS = {
   entregue:       { label: 'Entregue',          cor: 'bg-emerald-100 text-emerald-800', dot: 'bg-emerald-500', ordem: 6 },
   saiu:           { label: 'Saiu p/ entrega',   cor: 'bg-blue-100 text-blue-800',       dot: 'bg-blue-500',    ordem: 3 },
@@ -392,6 +400,7 @@ const STATUS = {
   devolucao:      { label: 'Devolução',         cor: 'bg-red-100 text-red-800',         dot: 'bg-red-500',     ordem: 0 },
   devolvido:      { label: 'Devolvida',         cor: 'bg-rose-50 text-rose-700',        dot: 'bg-rose-400',    ordem: 7 },
   resolvido:      { label: 'Divergência resolvida', cor: 'bg-teal-100 text-teal-800',   dot: 'bg-teal-500',    ordem: 8 },
+  sac:            { label: 'Finalizada - Tratativa SAC', cor: 'bg-fuchsia-100 text-fuchsia-800', dot: 'bg-fuchsia-500', ordem: 8 },
   nao_localizado: { label: 'Não localizada',    cor: 'bg-slate-200 text-slate-700',     dot: 'bg-slate-400',   ordem: 2 },
   sem_cte:        { label: 'Sem emissão de CT-e', cor: 'bg-violet-100 text-violet-800', dot: 'bg-violet-500',  ordem: 2 },
   nao_expedido:   { label: 'Não expedido',      cor: 'bg-zinc-200 text-zinc-700',       dot: 'bg-zinc-500',    ordem: 2 },
@@ -1999,7 +2008,7 @@ const fmtSoData = (iso) => { if (!iso) return ''; if (/[zZ]$|[+-]\d{2}:\d{2}$/.t
 const fmtDia = (iso) => { if (!iso) return ''; const [a, m, d] = iso.slice(0, 10).split('-'); return d && m && a ? `${d}/${m}/${a}` : iso; };
 function calcularDerivados(it) {
   // finalizada manualmente (ex.: divergência resolvida): fica só no card dela, mesmo que o rastreio mude
-  if (it.resolvido) { if (it.status !== 'resolvido') it.statusRastreio = it.status; it.status = 'resolvido'; }
+  if (it.resolvido) { if (!STATUS_FINALIZACAO.has(it.status)) it.statusRastreio = it.status; it.status = statusDaFinalizacao(it.resolvido); }
   // emissão: a da NF (XML); sem XML, a do CT-e (ocorrência 80 — CTRC emitido)
   it.dataEmissao = (it.emissao || '').slice(0, 19) || it.emissaoCte || '';
   // registros antigos: "não localizada" sem nada da integração = sem emissão de CT-e
@@ -2023,10 +2032,10 @@ function calcularDerivados(it) {
   }
   // CT-e de retorno (destinatário é o próprio Grupo TBX): entregue = devolvida
   if (it.status === 'entregue' && /^(grupo)?tbx|tbx(industria|importacao|imp)/.test(norm(it.cliente || ''))) it.status = 'devolvido';
-  if (it.status === 'devolvido' || it.status === 'resolvido') it.atraso = null;
+  if (it.status === 'devolvido' || STATUS_FINALIZACAO.has(it.status)) it.atraso = null;
   // data de entrega: registros antigos sem ela, mas cuja última ocorrência é a própria entrega
   if (it.status === 'entregue' && !it.dataEntrega && it.ultData && classificar({ ocorrencia: it.ultOcorrencia || '', descricao: it.ultDescricao || '' }) === 'entregue') it.dataEntrega = it.ultData;
-  it.dataEntregaVis = (it.status === 'entregue' || (it.status === 'resolvido' && it.statusRastreio === 'entregue')) ? (it.dataEntrega || '') : '';
+  it.dataEntregaVis = (it.status === 'entregue' || (STATUS_FINALIZACAO.has(it.status) && it.statusRastreio === 'entregue')) ? (it.dataEntrega || '') : '';
   // atraso cliente: NF ainda em aberto depois da previsão ao cliente; devoluções ficam de fora
   it.atrasoCliente = 0;
   if (it.prevCliente && !STATUS_FINAL.has(it.status) && it.status !== 'devolucao' && !it.emDevolucao) {
@@ -2231,6 +2240,7 @@ function render() {
     ['entregue', 'Entregues', cont.entregue, 'text-emerald-600'],
     ['devolvido', 'Devolvidas', cont.devolvido, 'text-rose-600'],
     ['resolvido', 'Divergência resolvida', cont.resolvido, 'text-teal-600'],
+    ['sac', 'Finalizada - Tratativa SAC', cont.sac, 'text-fuchsia-600'],
     ['saiu', 'Saiu p/ entrega', cont.saiu, 'text-blue-600'],
     ['transito', 'Em trânsito', cont.transito, 'text-sky-600'],
     ['ocorrencia', 'Com ocorrência', cont.ocorrencia + cont.devolucao, 'text-amber-600'],
@@ -2439,7 +2449,8 @@ function abrirDetalhe(id, buscar = true) {
   document.getElementById('drawer').classList.remove('translate-x-full');
 }
 // Finalizar pedido (NFs com ocorrência ou pendência) / reabrir
-const podeFinalizar = (it) => !it.resolvido && !STATUS_FINAL.has(it.status) && (it.status === 'ocorrencia' || it.status === 'devolucao' || !!it.ultPendencia);
+const opcoesFinalizar = (it) => it.resolvido ? [] : FINALIZACOES.filter((f) => f.pode(it));
+const podeFinalizar = (it) => opcoesFinalizar(it).length > 0;
 function desenharFinalizar(it) {
   const el = document.getElementById('detFinalizar');
   if (it.resolvido) {
@@ -2456,18 +2467,21 @@ function desenharFinalizar(it) {
   el.innerHTML = `<div class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
     <div class="font-medium text-amber-800 mb-2">Finalizar pedido</div>
     <div class="flex flex-wrap gap-2 items-center">
-      <select id="finTipo" class="border border-slate-300 rounded-lg px-2 py-1.5 text-sm bg-white">${FINALIZACOES.map((f) => `<option value="${f.k}">${f.label}</option>`).join('')}</select>
+      <select id="finTipo" class="border border-slate-300 rounded-lg px-2 py-1.5 text-sm bg-white">${opcoesFinalizar(it).map((f) => `<option value="${f.k}">${f.label}</option>`).join('')}</select>
       <input id="finObs" type="text" maxlength="300" placeholder="Observação (opcional)" class="flex-1 min-w-[160px] border border-slate-300 rounded-lg px-2 py-1.5 text-sm">
       <button id="btnFinalizar" class="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-sm">Finalizar</button>
     </div>
     <div class="text-[11px] text-amber-700 mt-1">A NF sai dos outros cards e vai para o card da opção escolhida.</div></div>`;
   document.getElementById('btnFinalizar').onclick = () => finalizarNF(it.id, document.getElementById('finTipo').value, document.getElementById('finObs').value.trim());
 }
+function aplicarFinalizacao(it, tipo, obs) {
+  if (!STATUS_FINALIZACAO.has(it.status)) it.statusRastreio = it.status;
+  it.resolvido = { tipo, por: usuario ? usuario.email : '', em: new Date().toISOString(), ...(obs ? { obs } : {}) };
+  it.status = statusDaFinalizacao(it.resolvido);
+}
 function finalizarNF(id, tipo, obs) {
   const it = itensPorId.get(id); if (!it) return;
-  it.statusRastreio = it.status;
-  it.resolvido = { tipo, por: usuario ? usuario.email : '', em: new Date().toISOString(), ...(obs ? { obs } : {}) };
-  it.status = 'resolvido';
+  aplicarFinalizacao(it, tipo, obs);
   render(); salvar(); abrirDetalhe(id, false);
   toast(`NF ${it.nf}: ${(FINALIZACOES.find((f) => f.k === tipo) || {}).label || tipo}.`);
 }
@@ -2475,7 +2489,7 @@ function reabrirNF(id) {
   const it = itensPorId.get(id); if (!it || !it.resolvido) return;
   if (!confirm(`Reabrir a NF ${it.nf}? Ela volta para o status do rastreio.`)) return;
   delete it.resolvido;
-  it.status = it.statusRastreio && it.statusRastreio !== 'resolvido' ? it.statusRastreio : 'ocorrencia';
+  it.status = it.statusRastreio && !STATUS_FINALIZACAO.has(it.statusRastreio) ? it.statusRastreio : 'ocorrencia';
   delete it.statusRastreio;
   render(); salvar(); abrirDetalhe(id, false);
 }
@@ -2524,6 +2538,18 @@ document.getElementById('selTodas').onclick = (ev) => {
   render();
 };
 document.getElementById('btnLimparSel').onclick = () => { selecionadas.clear(); render(); };
+document.getElementById('selFinTipo').innerHTML = FINALIZACOES.map((f) => `<option value="${f.k}">${esc(f.label)}</option>`).join('');
+document.getElementById('btnFinalizarSel').onclick = () => {
+  const tipo = document.getElementById('selFinTipo').value, op = FINALIZACOES.find((f) => f.k === tipo);
+  const sel = [...selecionadas].map((id) => itensPorId.get(id)).filter(Boolean);
+  const aptas = sel.filter((it) => !it.resolvido && op.pode(it)), fora = sel.length - aptas.length;
+  if (!aptas.length) return toast(`Nenhuma das NFs selecionadas pode receber "${op.label}"` + (op.k === 'divergencia_resolvida' ? ' (só NFs com ocorrência/pendência).' : ' (já estão finalizadas).'));
+  const obs = prompt(`Finalizar ${aptas.length.toLocaleString('pt-BR')} NF(s) como "${op.label}"?` + (fora ? `\n${fora} selecionada(s) ficam de fora (já finalizadas ou sem ocorrência/pendência).` : '') + '\n\nObservação (opcional):', '');
+  if (obs === null) return;
+  aptas.forEach((it) => aplicarFinalizacao(it, tipo, obs.trim()));
+  selecionadas.clear(); render(); salvar();
+  toast(`${aptas.length.toLocaleString('pt-BR')} NF(s): ${op.label}.` + (fora ? ` ${fora} ficaram de fora.` : ''));
+};
 document.getElementById('btnAtualizarSel').onclick = async () => {
   const ids = [...selecionadas].filter((id) => itensPorId.has(id));
   if (!ids.length) return;
