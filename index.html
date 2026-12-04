@@ -435,7 +435,7 @@ const LS_PERIODO = 'rastreioSSW.v2.periodo';
 const LS_PERIODO2 = 'rastreioSSW.v2.periodoEmissao'; // { p: preset, de, ate }
 let mesesPeriodo = (() => { try { const v = localStorage.getItem(LS_PERIODO); return v === null ? 3 : Number(v); } catch { return 3; } })(); // 0 = tudo
 const IMPORTAR_A_PARTIR_DE = '2026-11-01'; // importação aceita só NFs emitidas a partir desta data
-const CAMPOS_SALVOS = ['nroRomaneio', 'dataEntrega', 'semDataEntrega', 'resolvido', 'statusRastreio', 'transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
+const CAMPOS_SALVOS = ['transpExp', 'vendaV', 'nroRomaneio', 'dataEntrega', 'semDataEntrega', 'resolvido', 'statusRastreio', 'transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
   'origem', 'adicionadoEm', 'adicionadoPor', 'status', 'mensagem', 'erroApi', 'ultOcorrencia', 'ultDescricao', 'ultData', 'ultLocal',
   'ultPendencia', 'ultPendDescricao', 'ultPendData', 'ultPendLocal', 'qtdPendencias', 'recebedor', 'agendamento', 'linkComprovante',
   'primData', 'consultadoEm', 'fonte', 'qtdWS', 'cnpjTransp'];
@@ -593,12 +593,15 @@ async function consultarCnpj(c) {
   return '';
 }
 function nomeTransportadora(it) {
-  // 1) transportadora do XML/CT-e; 2) relatório de vendas; 3) XML sem transportadora: operador logístico, marketplace ou "sem transporte"
+  // 0) relatório de vendas: "Transportadora da expedição" (coluna AA); 1) XML/CT-e; 2) outras colunas do relatório;
+  // 3) XML sem transportadora: operador logístico, marketplace ou "sem transporte"
+  if (it.transpExp) return it.transpExp;
   const vendaFraca = /^Não informada/.test(it.transpVenda || '');
   return it.transportadora || (it.cnpjTransp && nomesTransp[it.cnpjTransp]) || (!vendaFraca && it.transpVenda) || it.transpXmlAlt || it.transpVenda || (it.cnpjTransp ? 'CNPJ ' + it.cnpjTransp : '');
 }
 // de onde veio o nome mostrado (para a tela de detalhe)
 function origemNomeTransp(it) {
+  if (it.transpExp) return ' (relatório de vendas — transportadora da expedição)' + (it.transportadora && norm(it.transportadora) !== norm(it.transpExp) ? ` · no XML: ${it.transportadora}` : '');
   if (it.transportadora || it.cnpjTransp) return '';
   const n = nomeTransportadora(it);
   return n && n === it.transpVenda ? ' (relatório de vendas)' : n && n === it.transpXmlAlt ? ' (XML, sem transportadora informada)' : '';
@@ -1347,6 +1350,15 @@ function nroRomaneioDaVenda(v) {
   }
   return '';
 }
+// transportadora da expedição (coluna AA do relatório de vendas), quando informada
+function transpExpDaVenda(v) {
+  for (const [k, val] of Object.entries(v.cab || {})) {
+    if (norm(k) !== 'transportadoradaexpedicao') continue;
+    const t = String(val ?? '').trim();
+    return t && !/^(naoinformad|semtransportadora|-$)/.test(norm(t) || '-') ? t : '';
+  }
+  return '';
+}
 // transportadora no relatório de vendas: "Transportadora da NF"; se não informada, a da expedição; senão, "Não informada (canal)"
 function transpDaVenda(v) {
   const cab = {}; for (const [k, val] of Object.entries(v.cab || {})) cab[norm(k)] = String(val || '').trim();
@@ -1361,6 +1373,8 @@ function transpDaVenda(v) {
 function aplicarVendaNaNF(it, v) {
   let mudou = false;
   const tv = transpDaVenda(v); if (tv && it.transpVenda !== tv) { it.transpVenda = tv; mudou = true; }
+  const te = transpExpDaVenda(v); if ((it.transpExp || '') !== te) { if (te) it.transpExp = te; else delete it.transpExp; mudou = true; }
+  if (it.vendaV !== 2) { it.vendaV = 2; mudou = true; }
   const nr = nroRomaneioDaVenda(v); if (nr && it.nroRomaneio !== nr) { it.nroRomaneio = nr; mudou = true; }
   for (const [campo] of DATAS_VENDA) { const val = (v.datas || {})[campo] || ''; if (val && it[campo] !== val) { it[campo] = val; mudou = true; } }
   if (!it.vendaEm) { it.vendaEm = new Date().toISOString(); mudou = true; }
@@ -1465,7 +1479,7 @@ async function importarVendas(arquivo) {
 let cruzandoVendas = false;
 async function cruzarVendasPendentes(lista) {
   if (cruzandoVendas || !db || !usuario) return;
-  const alvo = (lista || itens).filter((it) => nfNum(it.nf) && (!it.vendaEm || (!it.transportadora && !it.cnpjTransp && !it.transpVenda)));
+  const alvo = (lista || itens).filter((it) => nfNum(it.nf) && (!it.vendaEm || it.vendaV !== 2 || (!it.transportadora && !it.cnpjTransp && !it.transpVenda)));
   if (!alvo.length) return;
   cruzandoVendas = true;
   try {
@@ -2057,7 +2071,18 @@ function marcaVinculo(i) {
 }
 // Transportadora da NF agrupada pela raiz do CNPJ (filiais juntas); sem CNPJ, pelo nome
 const limparNomeTransp = (n) => String(n || '').replace(/\s*\([^()]*\/[A-Z]{2}\)\s*$/i, '').replace(/\s+-\s+(unidade|filial)\b.*$/i, '').replace(/[\s.,-]+(LTDA|EIRELI|S\.?\s?A|ME|EPP)\.?$/i, '').trim();
+// nome da transportadora da expedição -> raiz de CNPJ mais comum entre as NFs que têm os dois (junta com as filiais no filtro)
+let mapaExpRaiz = new Map(), mapaExpAssin = -1;
+function atualizarMapaExp() {
+  const comExp = itens.filter((i) => i.transpExp);
+  if (comExp.length === mapaExpAssin) return; mapaExpAssin = comExp.length;
+  const cont = new Map();
+  for (const i of comExp) { const r = soDig(i.cnpjTranspNF || i.cnpjTransp).slice(0, 8); if (r.length !== 8) continue; const k = norm(i.transpExp); if (!cont.has(k)) cont.set(k, new Map()); const m = cont.get(k); m.set(r, (m.get(r) || 0) + 1); }
+  mapaExpRaiz = new Map();
+  for (const [k, m] of cont) { const tot = [...m.values()].reduce((a, b) => a + b, 0); const [r, q] = [...m.entries()].sort((a, b) => b[1] - a[1])[0]; if (q / tot >= 0.6) mapaExpRaiz.set(k, r); }
+}
 function grupoTransp(i) {
+  if (i.transpExp) { const r = mapaExpRaiz.get(norm(i.transpExp)); return r ? 'R' + r : 'N' + norm(limparNomeTransp(i.transpExp)); }
   const raiz = soDig(i.cnpjTranspNF || i.cnpjTransp).slice(0, 8);
   if (raiz.length === 8) return 'R' + raiz;
   const n = norm(limparNomeTransp(i.transportadora || nomeTransportadora(i)));
@@ -2071,11 +2096,12 @@ function dataReferencia(i) {
 }
 let assinaturaTransp = '';
 function atualizarOpcoesTransp() {
+  atualizarMapaExp();
   const cont = new Map(), nomes = new Map();
   for (const i of visiveis) {
     const k = grupoTransp(i); cont.set(k, (cont.get(k) || 0) + 1);
     if (!nomes.has(k)) nomes.set(k, new Map());
-    const n = limparNomeTransp(i.transportadora || nomeTransportadora(i)); if (n) nomes.get(k).set(n, (nomes.get(k).get(n) || 0) + 1);
+    const n = limparNomeTransp(nomeTransportadora(i)); if (n) nomes.get(k).set(n, (nomes.get(k).get(n) || 0) + 1);
   }
   const rotulo = (k) => {
     if (k === 'SEM') return '(sem transportadora)';
