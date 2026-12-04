@@ -222,7 +222,7 @@
             <th class="text-left px-3 py-2">Transportadora</th>
             <th class="text-left px-3 py-2">Situação</th>
             <th class="text-left px-3 py-2" title="Última vez que uma NF desta transportadora foi encontrada na API">Última consulta</th>
-            <th class="text-right px-3 py-2" title="NFs desta transportadora no painel / encontradas na API">NFs (painel / na API)</th>
+            <th class="text-right px-3 py-2" title="NFs desta transportadora no painel / com rastreio">NFs (painel / com rastreio)</th>
             <th class="text-right px-3 py-2">Em aberto</th>
             <th class="text-right px-3 py-2">Entregues</th>
             <th class="text-right px-3 py-2" title="NFs que a API não encontrou (ainda sem coleta/CT-e)">Não localizadas</th>
@@ -681,8 +681,8 @@ function renderIntegradasApi() {
   const n = (v) => Number(v || 0).toLocaleString('pt-BR');
   document.getElementById('integApiTbody').innerHTML = apis.map((a) => {
     const nfs = visiveis.filter((i) => soDig(i.cnpjTranspNF || i.cnpjTransp).startsWith(a.raiz) || a.rx.test(nomeTransportadora(i)));
-    const achadas = nfs.filter((i) => i.fonte === a.k);
-    const ult = achadas.map((i) => i.consultadoEm || '').sort().pop() || '';
+    const achadas = nfs.filter((i) => !['sem_cte', 'erro', 'pendente', 'nao_localizado'].includes(i.status));
+    const ult = nfs.filter((i) => i.fonte === a.k).map((i) => i.consultadoEm || '').sort().pop() || '';
     const h = ult ? (Date.now() - new Date(ult)) / 3600000 : Infinity;
     const sit = h <= 3 ? ['Consultando', 'bg-emerald-100 text-emerald-700'] : h <= 24 ? ['Sem consulta há ' + Math.floor(h) + 'h', 'bg-amber-100 text-amber-700'] : ult ? ['Sem consulta há ' + Math.floor(h / 24) + ' dia(s)', 'bg-red-100 text-red-700'] : ['Aguardando 1ª consulta', 'bg-slate-100 text-slate-600'];
     return `<tr class="border-t border-slate-100 hover:bg-slate-50">
@@ -1666,7 +1666,7 @@ function preservarMaisRecente(it, ant) {
   }
   if (antAindaPend) it.qtdPendencias = Math.max(it.qtdPendencias || 0, ant.qtdPendencias || 0);
   it.qtdWS = Math.max(it.qtdWS || 0, ant.qtdWS || 0);
-  for (const c of ['recebedor', 'agendamento', 'linkComprovante', 'cnpjTransp', 'dataEntrega']) if (!it[c] && ant[c]) it[c] = ant[c];
+  for (const c of ['recebedor', 'agendamento', 'linkComprovante', 'cnpjTransp', 'dataEntrega', 'fonte']) if (!it[c] && ant[c]) it[c] = ant[c];
   if (ant.primData && (!it.primData || ant.primData < it.primData)) it.primData = ant.primData;
 }
 // Aplica ocorrências novas do webservice sem precisar do histórico completo em memória
