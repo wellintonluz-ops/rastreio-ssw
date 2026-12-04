@@ -1010,7 +1010,7 @@ function transpIgnorada(d) {
 // NFs salvas na base mas fora do painel: Magalu Full (série 4 / operador MAGALU LOG). Se a transportadora mandar ocorrência pela integração, aparece.
 const serieDaNF = (it) => { const c = soDig(it.chave); return c.length === 44 ? Number(c.slice(22, 25)) : null; };
 // também Shopee Envios e Mercado Envio(s): logística do marketplace, sem rastreio por aqui
-const RX_OCULTAS_NOME = /^(shopp?eenvio|mercadoenvio)/;
+const RX_OCULTAS_NOME = /^(shop+e+envio|mercadoenvio)/;
 function ocultaNoPainel(it) {
   if (temIntegracao(it)) return false;
   return serieDaNF(it) === 4 || /MAGALU\s+LOG/i.test(it.transpXmlAlt || '') || RX_OCULTAS_NOME.test(norm(nomeTransportadora(it)));
