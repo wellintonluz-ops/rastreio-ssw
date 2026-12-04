@@ -16,6 +16,9 @@
  *   FIREBASE_PROJECT_ID = teste-30bbd (projeto "Rastreio SSW") (texto)
  *   ALLOWED_DOMAIN = grupotbx.com.br   (texto, opcional)
  *   ALLOWED_ORIGINS = https://wellintonluz-ops.github.io (texto, opcional, separado por vírgula)
+ *   RODOVIASUL_USUARIO / RODOVIASUL_SENHA = acesso à API de tracking da Rodovia Sul (SEGREDOS)
+ *   JADLOG_TOKEN = token da API da Jadlog (SEGREDO)
+ *   (sem esses segredos, as NFs dessas transportadoras seguem só pela SSW, como antes)
  *
  * Rotas:
  *   GET  /status            -> diz quais configurações existem (sem mostrar valores)
@@ -34,6 +37,7 @@
  * algo se a variável RETENCAO_DIAS for criada no Worker.
  *
  * Ordem de tentativa para cada item:
+ *   0. NF da Rodovia Sul ou da Jadlog (pelo CNPJ da transportadora no XML) -> API da própria transportadora
  *   1. chave_nfe  -> /api/trackingdanfe   (pública, não precisa senha)
  *   2. CNPJ do remetente -> /api/tracking (nro_nf, pedido ou chave)
  *   3. CPF do destinatário -> /api/trackingpf (domínio + usuário + senha)
@@ -79,6 +83,8 @@ export default {
             cnpj_remetente: env.SSW_CNPJ ? mascaraCnpj(env.SSW_CNPJ) : null,
             senha_rastreio: env.SSW_SENHA_RASTREIO ? 'configurada' : null,
             sigla_emp: env.SSW_SIGLA_EMP || null,
+            rodoviasul: env.RODOVIASUL_USUARIO && env.RODOVIASUL_SENHA ? 'configurada' : null,
+            jadlog: env.JADLOG_TOKEN ? 'configurada' : null,
           },
         }, 200, cors);
       }
@@ -87,7 +93,8 @@ export default {
         const body = await request.json().catch(() => ({}));
         const itens = Array.isArray(body.itens) ? body.itens.slice(0, MAX_ITENS) : [];
         if (!itens.length) return json({ ok: false, erro: 'Envie { itens: [...] }' }, 400, cors);
-        const resultados = await poolMap(itens, 4, (it) => rastrearItem(it, env));
+        const jadlog = await consultarJadlogLote(itens, env); // uma chamada só para as NFs da Jadlog do lote
+        const resultados = await poolMap(itens, 4, (it) => rastrearItem(it, env, jadlog));
         return json({ ok: true, resultados }, 200, cors);
       }
 
@@ -163,12 +170,25 @@ async function buscarCnpj(cnpj) {
 
 /* ----------------------------- SSW ----------------------------- */
 
-async function rastrearItem(it, env) {
+async function rastrearItem(it, env, jadlog = new Map()) {
   const nf = soDigitos(it.nf);
   const chave = soDigitos(it.chave);
   const pedido = (it.pedido || '').toString().trim();
   const cpf = soDigitos(it.cpf);
   const tentativas = [];
+
+  // 0) API da própria transportadora (Rodovia Sul, Jadlog) — se não achar, segue pela SSW
+  const propria = transpPropria(it, env);
+  if (propria === 'rodoviasul' && chave.length === 44) {
+    const r = await consultarRodoviaSul(chave, env);
+    tentativas.push({ api: 'rodoviasul', status: r.status, mensagem: r.mensagem, temporario: !!r.temporario });
+    if (r.ok) return { id: it.id, ok: true, fonte: 'rodoviasul', resposta: r.resposta, tentativas };
+  }
+  if (propria === 'jadlog' && chave.length === 44 && jadlog.has(chave)) {
+    const r = jadlog.get(chave);
+    tentativas.push({ api: 'jadlog', status: r.status, mensagem: r.mensagem, temporario: !!r.temporario });
+    if (r.ok) return { id: it.id, ok: true, fonte: 'jadlog', resposta: r.resposta, tentativas };
+  }
 
   // 1) Chave da NF-e — API pública
   if (chave.length === 44) {
@@ -216,6 +236,90 @@ async function rastrearItem(it, env) {
   const definitiva = tentativas.filter((t) => !t.temporario);
   if (definitiva.length) return { id: it.id, ok: false, mensagem: definitiva[definitiva.length - 1].mensagem || 'Não localizado', tentativas };
   return { id: it.id, ok: false, temporario: true, mensagem: tentativas[tentativas.length - 1].mensagem || 'SSW fora do ar no momento', tentativas };
+}
+
+/* ------------- APIs próprias de transportadoras -------------- */
+// identifica pela raiz do CNPJ da transportadora (XML/CT-e); o nome serve de reserva
+const RAIZ_RODOVIASUL = '90863325', RAIZ_JADLOG = '04884082';
+function transpPropria(it, env) {
+  const raiz = soDigitos(it.cnpjTransp).slice(0, 8), nome = (it.transp || '').toString().toLowerCase();
+  if ((raiz === RAIZ_RODOVIASUL || /rodovia\s*sul/.test(nome)) && env.RODOVIASUL_USUARIO && env.RODOVIASUL_SENHA) return 'rodoviasul';
+  if ((raiz === RAIZ_JADLOG || /jadlog/.test(nome)) && env.JADLOG_TOKEN) return 'jadlog';
+  return '';
+}
+// devolve no mesmo formato da SSW ({ success, documento: { header, tracking[] } }) para o painel tratar igual
+function formatoSSW(message, header, tracking) { return { success: true, message, documento: { header, tracking } }; }
+
+// Rodovia Sul: POST rastreiocli.php { chavenfe } com usuário/senha (Basic). A imagem do comprovante (base64) não vai ao navegador.
+async function consultarRodoviaSul(chave, env) {
+  for (let tentativa = 0; tentativa < 2; tentativa++) {
+    if (tentativa) await new Promise((res) => setTimeout(res, 1200));
+    try {
+      const r = await fetch('https://www.rodoviasullog.com.br/rastreiocli.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Accept': 'application/json', 'Authorization': 'Basic ' + btoa(env.RODOVIASUL_USUARIO + ':' + env.RODOVIASUL_SENHA) },
+        body: JSON.stringify({ chavenfe: chave }),
+      });
+      const txt = await r.text(); let j = null; try { j = JSON.parse(txt); } catch { /* não era JSON */ }
+      if (r.status === 401 || r.status === 403) return { ok: false, status: r.status, mensagem: 'Rodovia Sul recusou o usuário/senha da API' };
+      if (!j || r.status >= 500) continue;
+      if (!j.success) return { ok: false, status: r.status, mensagem: j.message || 'Documento não localizado na Rodovia Sul' };
+      const tracking = (j.tracking || []).map((e) => ({
+        data_hora: String(e.data_hora || '').replace(/T(\d)\s(\d)/, 'T$1$2'),
+        ocorrencia: String(e.ocorrencia || '').trim(), descricao: String(e.descricao || '').trim(),
+        tipo: e.tipo || '', cidade: e.cidade || '', comprovante: e.imagem ? 'disponível na Rodovia Sul' : undefined,
+      }));
+      return { ok: true, status: r.status, mensagem: j.message, resposta: formatoSSW(j.message || 'Documento localizado', { transportadora: 'Rodovia Sul' }, tracking) };
+    } catch (e) { /* tenta de novo */ }
+  }
+  return { ok: false, temporario: true, status: 0, mensagem: 'API da Rodovia Sul fora do ar no momento' };
+}
+
+// Jadlog: até 100 consultas por chamada, pela chave (DANFE) + CNPJ do remetente (tirado da própria chave)
+const JADLOG_URL = 'https://prd-traffic.jadlogtech.com.br/embarcador/api/tracking/consultar';
+async function consultarJadlogLote(itens, env) {
+  const mapa = new Map();
+  const chaves = [...new Set(itens.filter((it) => transpPropria(it, env) === 'jadlog').map((it) => soDigitos(it.chave)).filter((c) => c.length === 44))].slice(0, 100);
+  if (!chaves.length) return mapa;
+  const tok = String(env.JADLOG_TOKEN).trim();
+  const auths = /^bearer\s/i.test(tok) ? [tok] : ['Bearer ' + tok, tok];
+  const chamar = async (tpDocumento) => {
+    for (const auth of auths) {
+      try {
+        const r = await fetch(JADLOG_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'Authorization': auth },
+          body: JSON.stringify({ consulta: chaves.map((c) => ({ df: { danfe: c, cnpjRemetente: c.slice(6, 20), tpDocumento } })) }),
+        });
+        if (r.status === 401 || r.status === 403) continue;
+        const j = await r.json().catch(() => null);
+        return { status: r.status, j };
+      } catch (e) { return { status: 0, j: null, erro: e.message }; }
+    }
+    return { status: 401, j: null, erro: 'Jadlog recusou o token da API' };
+  };
+  let res = await chamar(2);
+  const achou = (x) => x && x.j && Array.isArray(x.j.consulta) && x.j.consulta.some((c) => c.tracking);
+  if (!achou(res)) { const r1 = await chamar(1); if (achou(r1) || (r1.j && !res.j)) res = r1; } // alguns acessos aceitam só tpDocumento 1
+  const lista = (res.j && res.j.consulta) || [];
+  for (const c of chaves) {
+    const item = lista.find((x) => soDigitos(x.df && x.df.danfe) === c);
+    if (!res.j) { mapa.set(c, { ok: false, temporario: res.status !== 401, status: res.status, mensagem: res.erro || `API da Jadlog fora do ar no momento (HTTP ${res.status})` }); continue; }
+    if (!item || !item.tracking) { mapa.set(c, { ok: false, status: res.status, mensagem: (item && item.erro && (item.erro.descricao || item.erro.detalhe)) || 'Não localizado na Jadlog' }); continue; }
+    const t = item.tracking;
+    const tracking = (t.eventos || []).map((e) => ({ data_hora: e.data || '', ocorrencia: traduzJadlog(e.status), descricao: '', unidade: e.unidade || '' }));
+    mapa.set(c, { ok: true, status: res.status, mensagem: 'Localizado na Jadlog', resposta: formatoSSW('Localizado na Jadlog', {
+      transportadora: 'Jadlog', previsao_entrega: item.previsaoEntrega || '', status_atual: t.status || '', cte_jadlog: t.codigo || '', dacte: t.dacte || '',
+    }, tracking) });
+  }
+  return mapa;
+}
+// alguns status da Jadlog são curtos demais para o painel reconhecer
+function traduzJadlog(s) {
+  const t = String(s || '').trim().toUpperCase();
+  if (/^EM ROTA$/.test(t)) return 'EM ROTA DE ENTREGA';
+  if (/^ENTREGUE$/.test(t)) return 'ENTREGUE';
+  return t;
 }
 
 // Chama a WebAPI da SSW. Se a SSW responder com página de erro (HTML), erro 5xx/429 ou cair a conexão,

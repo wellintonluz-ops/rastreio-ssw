@@ -1520,7 +1520,7 @@ async function consultar(ids, opcoes = {}) {
       try {
         const j = await chamarWorker('/rastrear', {
           method: 'POST',
-          body: JSON.stringify({ itens: lote.map((it) => ({ id: it.id, nf: it.nf, chave: it.chave, pedido: it.pedido })) }),
+          body: JSON.stringify({ itens: lote.map((it) => ({ id: it.id, nf: it.nf, chave: it.chave, pedido: it.pedido, cnpjTransp: it.cnpjTranspNF || it.cnpjTransp || '', transp: nomeTransportadora(it) })) }),
         });
         for (const r of j.resultados || []) aplicarResultado(r);
       } catch (e) {
@@ -2288,7 +2288,7 @@ function renderPaginacao(total, totalPaginas, ini) {
 // Ao abrir o detalhe, busca o histórico completo (rastreio + ocorrências do webservice) só desta NF
 async function buscarHistorico(it) {
   const [api, ws] = await Promise.allSettled([
-    chamarWorker('/rastrear', { method: 'POST', body: JSON.stringify({ itens: [{ id: it.id, nf: it.nf, chave: it.chave, pedido: it.pedido }] }) }),
+    chamarWorker('/rastrear', { method: 'POST', body: JSON.stringify({ itens: [{ id: it.id, nf: it.nf, chave: it.chave, pedido: it.pedido, cnpjTransp: it.cnpjTranspNF || it.cnpjTransp || '', transp: nomeTransportadora(it) }] }) }),
     chamarWorker('/ocorrencias?' + new URLSearchParams({ chave: it.chave || '', nf: it.nf || '' })),
   ]);
   if (ws.status === 'fulfilled') it.ocorrenciasWS = ws.value.ocorrencias || [];
