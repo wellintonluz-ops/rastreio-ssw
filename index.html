@@ -1009,13 +1009,13 @@ function transpIgnorada(d) {
 }
 // NFs salvas na base mas fora do painel: Magalu Full (série 4 / operador MAGALU LOG). Se a transportadora mandar ocorrência pela integração, aparece.
 const serieDaNF = (it) => { const c = soDig(it.chave); return c.length === 44 ? Number(c.slice(22, 25)) : null; };
-// também Shopee Envios e Mercado Envio(s): logística do marketplace, sem rastreio por aqui
-const RX_OCULTAS_NOME = /^(shop+e+envio|mercadoenvio)/;
+// também Shopee Envios, Mercado Envio(s) e PAC - Correio: sem rastreio por aqui
+const RX_OCULTAS_NOME = /^(shop+e+envio|mercadoenvio)|paccorreio/;
 function ocultaNoPainel(it) {
   if (temIntegracao(it)) return false;
   return serieDaNF(it) === 4 || /MAGALU\s+LOG/i.test(it.transpXmlAlt || '') || RX_OCULTAS_NOME.test(norm(nomeTransportadora(it)));
 }
-const OCULTAS_ROTULO = 'Magalu Full (série 4), Shopee Envios ou Mercado Envio';
+const OCULTAS_ROTULO = 'Magalu Full (série 4), Shopee Envios, Mercado Envio ou PAC - Correio';
 // NF tem dados da integração (ocorrências enviadas pela transportadora via SSW2181)?
 const temIntegracao = (it) => (it.qtdWS || 0) > 0 || it.origem === 'ssw';
 const temXml = (it) => !!it.xmlEm || it.origem === 'xml';
