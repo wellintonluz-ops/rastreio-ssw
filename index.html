@@ -102,7 +102,7 @@
     </section>
 
     <!-- KPIs -->
-    <section id="kpis" class="grid grid-cols-3 md:grid-cols-5 xl:grid-cols-10 gap-3"></section>
+    <section id="kpis" class="grid grid-cols-3 md:grid-cols-5 xl:grid-cols-11 gap-3"></section>
     <section class="flex flex-wrap items-stretch gap-3">
       <div class="flex flex-col justify-center pr-1 text-xs text-slate-500 w-40" title="NFs não entregues (sem contar devoluções), pelos dias desde a última ocorrência (transportadora sem atualizar). Continuam contando também nos cards de status.">Parados sem movimentação<br><span class="text-[11px] text-slate-400">dias desde a última ocorrência</span></div>
       <div id="kpisParado" class="flex-1 grid grid-cols-3 gap-3"></div>
@@ -394,6 +394,7 @@ const STATUS = {
   resolvido:      { label: 'Divergência resolvida', cor: 'bg-teal-100 text-teal-800',   dot: 'bg-teal-500',    ordem: 8 },
   nao_localizado: { label: 'Não localizada',    cor: 'bg-slate-200 text-slate-700',     dot: 'bg-slate-400',   ordem: 2 },
   sem_cte:        { label: 'Sem emissão de CT-e', cor: 'bg-violet-100 text-violet-800', dot: 'bg-violet-500',  ordem: 2 },
+  nao_expedido:   { label: 'Não expedido',      cor: 'bg-zinc-200 text-zinc-700',       dot: 'bg-zinc-500',    ordem: 2 },
   erro:           { label: 'Erro na consulta',  cor: 'bg-rose-100 text-rose-800',       dot: 'bg-rose-500',    ordem: 2 },
   pendente:       { label: 'Não consultada',    cor: 'bg-white text-slate-500 border border-slate-300', dot: 'bg-slate-300', ordem: 5 },
 };
@@ -681,7 +682,7 @@ function renderIntegradasApi() {
   const n = (v) => Number(v || 0).toLocaleString('pt-BR');
   document.getElementById('integApiTbody').innerHTML = apis.map((a) => {
     const nfs = visiveis.filter((i) => soDig(i.cnpjTranspNF || i.cnpjTransp).startsWith(a.raiz) || a.rx.test(nomeTransportadora(i)));
-    const achadas = nfs.filter((i) => !['sem_cte', 'erro', 'pendente', 'nao_localizado'].includes(i.status));
+    const achadas = nfs.filter((i) => !['sem_cte', 'nao_expedido', 'erro', 'pendente', 'nao_localizado'].includes(i.status));
     const ult = nfs.filter((i) => i.fonte === a.k).map((i) => i.consultadoEm || '').sort().pop() || '';
     const h = ult ? (Date.now() - new Date(ult)) / 3600000 : Infinity;
     const sit = h <= 3 ? ['Consultando', 'bg-emerald-100 text-emerald-700'] : h <= 24 ? ['Sem consulta há ' + Math.floor(h) + 'h', 'bg-amber-100 text-amber-700'] : ult ? ['Sem consulta há ' + Math.floor(h / 24) + ' dia(s)', 'bg-red-100 text-red-700'] : ['Aguardando 1ª consulta', 'bg-slate-100 text-slate-600'];
@@ -692,7 +693,7 @@ function renderIntegradasApi() {
       <td class="px-3 py-2 text-right tabular-nums">${n(nfs.length)} <span class="text-slate-400">/ ${n(achadas.length)}</span></td>
       <td class="px-3 py-2 text-right tabular-nums">${n(nfs.filter((i) => !STATUS_FINAL.has(i.status)).length)}</td>
       <td class="px-3 py-2 text-right tabular-nums">${n(nfs.filter((i) => i.status === 'entregue').length)}</td>
-      <td class="px-3 py-2 text-right tabular-nums">${n(nfs.filter((i) => i.status === 'sem_cte').length)}</td>
+      <td class="px-3 py-2 text-right tabular-nums">${n(nfs.filter((i) => i.status === 'sem_cte' || i.status === 'nao_expedido').length)}</td>
       <td class="px-3 py-2 text-right whitespace-nowrap"><button class="text-blue-600 hover:underline text-xs" onclick="verNFsTransportadora('${a.raiz}')">Ver NFs</button></td>
     </tr>`;
   }).join('');
@@ -1204,7 +1205,7 @@ const VINCULO = {
 let ultimoRelatorio = null;
 function grupoVinculo(it) {
   if (temIntegracao(it)) return 'vinculada';
-  if (it.status === 'sem_cte' || it.status === 'nao_localizado') return 'sem_cte';
+  if (it.status === 'sem_cte' || it.status === 'nao_expedido' || it.status === 'nao_localizado') return 'sem_cte';
   if (it.status === 'pendente' || it.status === 'erro') return 'outros';
   return 'publico';
 }
@@ -1606,7 +1607,7 @@ async function consultar(ids, opcoes = {}) {
     await gravarAlteracoes();
     setTimeout(() => prog.classList.add('hidden'), 800);
     if (detalheId) abrirDetalhe(detalheId);
-    const semCte = alvo.filter((i) => i.status === 'sem_cte').length;
+    const semCte = alvo.filter((i) => i.status === 'sem_cte' || i.status === 'nao_expedido').length;
     if (consultadasTotal && (opcoes.auto || opcoes.registrar)) registrarAtualizacaoRastreio(Math.min(consultadasTotal, alvo.length), opcoes.auto ? 'auto' : 'manual');
     consultaAuto = false;
     if (!opcoes.auto) toast(erroGeral ? 'Consulta terminou com erros: ' + erroGeral : 'Consulta concluída.' + (semCte ? ` ${semCte} NF(s) sem emissão de CT-e (nada na integração nem no rastreio do SSW).` : ''));
@@ -1656,7 +1657,7 @@ function preservarMaisRecente(it, ant) {
     for (const c of ['ultOcorrencia', 'ultDescricao', 'ultData', 'ultLocal', 'status', 'mensagem']) it[c] = ant[c];
     // a ocorrência mais nova (da integração) é aplicada sobre o status do histórico: informativo não muda nada,
     // e depois de Entregue só devolução/estorno mudam
-    const base = ['pendente', 'erro', 'sem_cte', 'nao_localizado'].includes(statusNovo) ? '' : statusNovo;
+    const base = ['pendente', 'erro', 'sem_cte', 'nao_expedido', 'nao_localizado'].includes(statusNovo) ? '' : statusNovo;
     it.status = proximoStatus(base, { ocorrencia: ant.ultOcorrencia || '', descricao: ant.ultDescricao || '' }, { dev: !!it.emDevolucao });
   }
   // só preserva a pendência anterior se, pelas regras atuais, ela ainda for pendência
@@ -1695,7 +1696,7 @@ function dataDaEntrega(eventos) {
 function aplicarEventosWS(it, eventos) {
   anotarEmissaoCte(it, eventos); anotarPrevisaoTransp(it, eventos);
   for (const e of eventos.sort((a, b) => (a.dataISO || '').localeCompare(b.dataISO || ''))) {
-    const statusAntes = ['pendente', 'erro', 'sem_cte', 'nao_localizado'].includes(it.status) ? '' : it.status;
+    const statusAntes = ['pendente', 'erro', 'sem_cte', 'nao_expedido', 'nao_localizado'].includes(it.status) ? '' : it.status;
     if (!it.ultData || (e.dataISO || '') >= it.ultData) {
       it.ultOcorrencia = e.ocorrencia; it.ultDescricao = e.descricao; it.ultData = e.dataISO; it.ultLocal = '';
       const ctx = { dev: !!it.emDevolucao };
@@ -1978,6 +1979,9 @@ function calcularDerivados(it) {
   it.dataEmissao = (it.emissao || '').slice(0, 19) || it.emissaoCte || '';
   // registros antigos: "não localizada" sem nada da integração = sem emissão de CT-e
   if (it.status === 'nao_localizado' && !it.ultData && !temIntegracao(it)) it.status = 'sem_cte';
+  // "Sem emissão de CT-e" só para NFs que já têm data de romaneio (relatório de vendas); sem romaneio = ainda não expedida
+  if (it.status === 'sem_cte' && !it.dataRomaneio) it.status = 'nao_expedido';
+  else if (it.status === 'nao_expedido' && it.dataRomaneio) it.status = 'sem_cte';
   const soData = (v) => { const x = paraISO(v || ''); return /^\d{4}-\d{2}-\d{2}/.test(x) ? x.slice(0, 10) : ''; };
   // previsão da transportadora: a das ocorrências do rastreio (ou do cabeçalho da SSW, se vier)
   it.prevISO = it.previsaoTransp || soData(it.previsaoSSW);
@@ -2194,6 +2198,7 @@ function render() {
     ['transito', 'Em trânsito', cont.transito, 'text-sky-600'],
     ['ocorrencia', 'Com ocorrência', cont.ocorrencia + cont.devolucao, 'text-amber-600'],
     ['sem_cte', 'Sem emissão de CT-e', cont.sem_cte, 'text-violet-600'],
+    ['nao_expedido', 'Não expedido', cont.nao_expedido, 'text-zinc-600'],
     ['nao_localizado', 'Não localizadas', cont.nao_localizado + cont.erro, 'text-slate-500'],
     ['pendente', 'Não consultadas', cont.pendente, 'text-slate-400'],
   ];
