@@ -1796,8 +1796,10 @@ function recalcular(it) {
   it.ultPendData = up ? up.dataISO : '';
   it.ultPendLocal = up ? up.local : '';
   it.qtdWS = ws.length;
-  if (ult) { it.status = statusDosEventos(eventos); it.emDevolucao = !!statusDosEventos.ultimoCtx.dev; it.mensagem = ''; }
-  if (ult && it.status === 'entregue') { const de = dataDaEntrega(eventos); if (de) { it.dataEntrega = de; delete it.semDataEntrega; } else if (!it.dataEntrega) it.semDataEntrega = 2; }
+  if (ult) {
+    it.status = statusDosEventos(eventos); it.emDevolucao = !!statusDosEventos.ultimoCtx.dev; it.mensagem = '';
+    if (it.status === 'entregue') { const de = dataDaEntrega(eventos); if (de) { it.dataEntrega = de; delete it.semDataEntrega; } else if (!it.dataEntrega) it.semDataEntrega = 2; }
+  }
   // nada na integração e nada no rastreio do SSW: a transportadora ainda não emitiu o CT-e desta NF
   else if (it.erroApi) { it.status = /nenhum|nao localiz|não localiz|not found/i.test(it.erroApi) ? (temIntegracao(it) ? 'nao_localizado' : 'sem_cte') : 'erro'; it.mensagem = it.erroApi; }
 }
