@@ -251,7 +251,9 @@ function transpPropria(it, env) {
 function formatoSSW(message, header, tracking) { return { success: true, message, documento: { header, tracking } }; }
 
 // Rodovia Sul: POST rastreiocli.php { chavenfe } com usuário/senha (Basic). A imagem do comprovante (base64) não vai ao navegador.
+const latin1 = (b) => { let t = ''; for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return t; };
 async function consultarRodoviaSul(chave, env) {
+  let ultimo = '';
   for (let tentativa = 0; tentativa < 2; tentativa++) {
     if (tentativa) await new Promise((res) => setTimeout(res, 1200));
     try {
@@ -260,9 +262,12 @@ async function consultarRodoviaSul(chave, env) {
         headers: { 'Content-Type': 'application/json; charset=utf-8', 'Accept': 'application/json', 'Authorization': 'Basic ' + btoa(env.RODOVIASUL_USUARIO + ':' + env.RODOVIASUL_SENHA) },
         body: JSON.stringify({ chavenfe: chave }),
       });
-      const txt = await r.text(); let j = null; try { j = JSON.parse(txt); } catch { /* não era JSON */ }
+      const buf = new Uint8Array(await r.arrayBuffer());
+      // alguns registros vêm com acentuação em latin-1 (ex.: nome do recebedor); tenta UTF-8 e depois latin-1
+      let j = null;
+      for (const dec of [(b) => new TextDecoder('utf-8').decode(b), latin1]) { try { j = JSON.parse(dec(buf)); break; } catch { /* tenta o próximo */ } }
       if (r.status === 401 || r.status === 403) return { ok: false, status: r.status, mensagem: 'Rodovia Sul recusou o usuário/senha da API' };
-      if (!j || r.status >= 500) continue;
+      if (!j || r.status >= 500) { ultimo = `HTTP ${r.status}, resposta ${buf.length ? 'inválida (' + buf.length + ' bytes): ' + latin1(buf.slice(0, 120)) : 'vazia'}`; continue; }
       if (!j.success) return { ok: false, status: r.status, mensagem: j.message || 'Documento não localizado na Rodovia Sul' };
       const tracking = (j.tracking || []).map((e) => ({
         data_hora: String(e.data_hora || '').replace(/T(\d)\s(\d)/, 'T$1$2'),
@@ -270,9 +275,9 @@ async function consultarRodoviaSul(chave, env) {
         tipo: e.tipo || '', cidade: e.cidade || '', comprovante: e.imagem ? 'disponível na Rodovia Sul' : undefined,
       }));
       return { ok: true, status: r.status, mensagem: j.message, resposta: formatoSSW(j.message || 'Documento localizado', { transportadora: 'Rodovia Sul' }, tracking) };
-    } catch (e) { /* tenta de novo */ }
+    } catch (e) { ultimo = 'falha de conexão: ' + e.message; }
   }
-  return { ok: false, temporario: true, status: 0, mensagem: 'API da Rodovia Sul fora do ar no momento' };
+  return { ok: false, temporario: true, status: 0, mensagem: 'API da Rodovia Sul não respondeu direito' + (ultimo ? ` (${ultimo})` : '') };
 }
 
 // Jadlog: até 100 consultas por chamada, pela chave (DANFE) + CNPJ do remetente (tirado da própria chave)
