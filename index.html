@@ -412,7 +412,8 @@ const STATUS = {
 /* ===================== ESTADO ===================== */
 let itens = [];                 // NFs em memória (espelho da base)
 const itensPorId = new Map();   // id -> item
-let filtroStatus = ''; let filtroParadoFaixa = ''; // p13 | p46 | p7
+// cards: dá para marcar vários (status e faixas de parado); clicar de novo desmarca; Total limpa os status
+const filtroStatus = new Set(); const filtroParadoFaixa = new Set(); // p13 | p46 | p7
 const POR_PAGINA = 50;
 let pagina = 1;
 let ordenacao = { campo: 'status', dir: 1 };
@@ -1586,14 +1587,14 @@ function iniciarAuto() {
   window.__autoT = setInterval(() => { if (Date.now() >= autoProxima) rodarAuto(); }, 30000);
   // última importação de XML e de relatório de vendas (de qualquer computador)
   if (window.__impUnsub) window.__impUnsub();
-  window.__impUnsub = db.collection(COL_IMPORT).orderBy('em', 'desc').limit(40).onSnapshot((snap) => {
+  try { window.__impUnsub = db.collection(COL_IMPORT).orderBy('em', 'desc').limit(40).onSnapshot((snap) => {
     const docs = snap.docs.map((d) => d.data()).filter((x) => x.em);
     ultImport = {
       xml: docs.find((x) => !x.tipo && !(x.arquivos || []).includes('(digitado)')),
       vendas: docs.find((x) => x.tipo === 'vendas'),
     };
     mostrarInfoImport();
-  }, (e) => console.warn('[Importações]', e));
+  }, (e) => console.warn('[Importações]', e)); } catch (e) { console.warn('[Importações]', e); }
 }
 let ultImport = null;
 function mostrarInfoImport() {
@@ -2254,8 +2255,9 @@ function render() {
 
   // Faixas de dias parado (não entregues): 1–3, 4–6 e mais de 6 dias sem ocorrência nova
   const faixaParado = (i) => (i.status === 'entregue' || i.status === 'devolucao' || i.diasParado == null || i.diasParado < 1) ? '' : i.diasParado <= 3 ? 'p13' : i.diasParado <= 6 ? 'p46' : 'p7';
-  const grupoSt = filtroStatus ? ({ ocorrencia: ['ocorrencia', 'devolucao'], nao_localizado: ['nao_localizado', 'erro'] }[filtroStatus] || [filtroStatus]) : null;
-  const naFaixa = filtroParadoFaixa ? semStatus.filter((i) => faixaParado(i) === filtroParadoFaixa) : semStatus;
+  const GRUPOS_CARD = { ocorrencia: ['ocorrencia', 'devolucao'], nao_localizado: ['nao_localizado', 'erro'] };
+  const grupoSt = filtroStatus.size ? [...filtroStatus].flatMap((k) => GRUPOS_CARD[k] || [k]) : null;
+  const naFaixa = filtroParadoFaixa.size ? semStatus.filter((i) => filtroParadoFaixa.has(faixaParado(i))) : semStatus;
   const noStatus = grupoSt ? semStatus.filter((i) => grupoSt.includes(i.status)) : semStatus;
 
   // KPIs: contam as NFs dos filtros aplicados (período, transportadora, busca…) e da faixa de parado escolhida
@@ -2280,26 +2282,26 @@ function render() {
   ];
   const nBR = (v) => Number(v || 0).toLocaleString('pt-BR');
   document.getElementById('kpis').innerHTML = cards.map(([k, l, v, c]) => `
-    <button data-kpi="${k}" class="chip text-left bg-white rounded-xl shadow-sm p-4 border-2 ${filtroStatus === k ? 'border-blue-500' : 'border-transparent'} hover:border-slate-300">
+    <button data-kpi="${k}" class="chip text-left bg-white rounded-xl shadow-sm p-4 border-2 ${(k ? filtroStatus.has(k) : !filtroStatus.size) ? 'border-blue-500' : 'border-transparent'} hover:border-slate-300">
       <div class="text-xs text-slate-500">${l}</div>
       <div class="text-2xl font-semibold ${c}">${nBR(v)}</div>
       ${k && totalF ? `<div class="text-xs text-slate-400">${Math.round((v / totalF) * 100)}%</div>` : `<div class="text-xs ${filtrando ? 'text-slate-400' : 'text-transparent'}">${filtrando ? 'de ' + nBR(visiveis.length) + ' no painel' : '.'}</div>`}
     </button>`).join('');
-  document.querySelectorAll('[data-kpi]').forEach((b) => b.onclick = () => { filtroStatus = filtroStatus === b.dataset.kpi ? '' : b.dataset.kpi; pagina = 1; render(); });
+  document.querySelectorAll('[data-kpi]').forEach((b) => b.onclick = () => { const k = b.dataset.kpi; if (!k) filtroStatus.clear(); else if (filtroStatus.has(k)) filtroStatus.delete(k); else filtroStatus.add(k); pagina = 1; render(); });
   const base = noStatus.length;
   document.getElementById('kpisParado').innerHTML = [
     ['p13', '1 a 3 dias parados', 'text-amber-500', 'border-l-amber-400'],
     ['p46', '4 a 6 dias parados', 'text-orange-600', 'border-l-orange-500'],
     ['p7', 'Mais de 6 dias parados', 'text-red-600', 'border-l-red-500'],
   ].map(([k, l, c, b]) => `
-    <button data-parado="${k}" class="chip text-left bg-white rounded-xl shadow-sm p-3 border-2 border-l-4 ${b} ${filtroParadoFaixa === k ? 'border-blue-500' : 'border-y-transparent border-r-transparent'} hover:border-slate-300">
+    <button data-parado="${k}" class="chip text-left bg-white rounded-xl shadow-sm p-3 border-2 border-l-4 ${b} ${filtroParadoFaixa.has(k) ? 'border-blue-500' : 'border-y-transparent border-r-transparent'} hover:border-slate-300">
       <div class="text-xs text-slate-500">${l}</div>
       <div class="flex items-baseline gap-2"><span class="text-2xl font-semibold ${c}">${nBR(contP[k])}</span><span class="text-xs text-slate-400">${base ? Math.round(contP[k] / base * 100) : 0}%</span></div>
     </button>`).join('');
-  document.querySelectorAll('[data-parado]').forEach((b) => b.onclick = () => { filtroParadoFaixa = filtroParadoFaixa === b.dataset.parado ? '' : b.dataset.parado; pagina = 1; render(); });
+  document.querySelectorAll('[data-parado]').forEach((b) => b.onclick = () => { const k = b.dataset.parado; if (filtroParadoFaixa.has(k)) filtroParadoFaixa.delete(k); else filtroParadoFaixa.add(k); pagina = 1; render(); });
 
   // Lista: status (card) + faixa de parado (card)
-  let lista = noStatus.filter((i) => !filtroParadoFaixa || faixaParado(i) === filtroParadoFaixa);
+  let lista = noStatus.filter((i) => !filtroParadoFaixa.size || filtroParadoFaixa.has(faixaParado(i)));
   const { campo, dir } = ordenacao;
   lista.sort((a, b) => {
     let va = a[campo], vb = b[campo];
