@@ -1453,7 +1453,6 @@ async function carregarPrazos() {
 // transportadoras sem tabela própria que usam a tabela de outra (Rodoligue e US Cargo -> TEMPO JUSTO)
 const PRAZO_USA_TABELA = [{ raizes: ['39400855', '13787042'], rx: /rodoligue|uscargo/, tabela: 'R05726689' }];
 function tabelaDaNF(it) {
-  atualizarMapaExp();
   const g = grupoTransp(it); if (tabelasPrazo.has(g)) return tabelasPrazo.get(g);
   const n = norm(nomeTransportadora(it));
   for (const a of PRAZO_USA_TABELA) if ((a.raizes.includes(g.slice(1)) || a.rx.test(n)) && tabelasPrazo.has(a.tabela)) return tabelasPrazo.get(a.tabela);
@@ -2349,6 +2348,7 @@ function atualizarOpcoesPend() {
 }
 let selecionadas = new Set(), idsFiltrados = [];  // NFs marcadas na tabela / NFs do filtro atual
 function render() {
+  atualizarMapaExp(); // uma vez por render (o prazo negociado usa o grupo da transportadora)
   itens.forEach(calcularDerivados);
   visiveis = itens.filter((i) => !ocultaNoPainel(i));
   if (ultImport) mostrarInfoImport();
