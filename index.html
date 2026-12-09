@@ -114,6 +114,10 @@
       <div class="flex flex-col justify-center pr-1 text-xs text-slate-500 w-40" title="NFs não entregues (sem contar devoluções), pelos dias desde a última ocorrência (transportadora sem atualizar). Continuam contando também nos cards de status.">Parados sem movimentação<br><span class="text-[11px] text-slate-400">dias desde a última ocorrência</span></div>
       <div id="kpisParado" class="flex-1 grid grid-cols-3 gap-3"></div>
     </section>
+    <section class="flex flex-wrap items-stretch gap-3">
+      <div id="kpisPrazoRot" class="flex flex-col justify-center pr-1 text-xs text-slate-500 w-40"></div>
+      <div id="kpisPrazo" class="flex-1 grid grid-cols-2 gap-3"></div>
+    </section>
 
     <!-- Filtros + tabela -->
     <section class="bg-white rounded-xl shadow-sm">
@@ -418,6 +422,7 @@ let itens = [];                 // NFs em memória (espelho da base)
 const itensPorId = new Map();   // id -> item
 // cards: dá para marcar vários (status e faixas de parado); clicar de novo desmarca; Total limpa os status
 const filtroStatus = new Set(); const filtroParadoFaixa = new Set(); // p13 | p46 | p7
+const filtroPrazo = new Set(); // dentro | fora
 const POR_PAGINA = 50;
 let pagina = 1;
 let ordenacao = { campo: 'status', dir: 1 };
@@ -2401,6 +2406,19 @@ function atualizarOpcoesPend() {
   const ops = [...cont.entries()].map(([k, q]) => [k, k, q]).sort((a, b) => b[2] - a[2] || a[1].localeCompare(b[1], 'pt-BR'));
   filtroPendM.opcoes([['__qualquer', '(qualquer pendência)', visiveis.length - sem], ...ops, ['__sem', '(sem pendência)', sem]]);
 }
+// referência dos cards Dentro/Fora do prazo, conforme o filtro de Atraso
+const REF_PRAZO = {
+  '': { rot: 'prazo negociado (planilha)', data: (i) => i.prazoOrigem === 'tabela' ? i.prazoNeg : '' },
+  transp_tabela: { rot: 'prazo negociado (planilha)', data: (i) => i.prazoOrigem === 'tabela' ? i.prazoNeg : '' },
+  transp_ssw: { rot: 'previsão da transportadora (SSW)', data: (i) => i.prevISO },
+  cliente: { rot: 'previsão ao cliente', data: (i) => i.prevCliente },
+  todas: { rot: 'previsão principal (cliente ou SSW)', data: (i) => i.prevPrincipal },
+};
+function situacaoPrazo(i, ref) {
+  if (i.status === 'devolucao' || i.status === 'devolvido' || i.emDevolucao || STATUS_FINALIZACAO.has(i.status)) return '';
+  const d = ref.data(i); if (!d) return '';
+  return diasAtrasoAte(i, d) > 0 ? 'fora' : 'dentro';
+}
 let selecionadas = new Set(), idsFiltrados = [];  // NFs marcadas na tabela / NFs do filtro atual
 function render() {
   atualizarMapaExp(); // uma vez por render (o prazo negociado usa o grupo da transportadora)
@@ -2417,19 +2435,24 @@ function render() {
   atualizarOpcoesPend();
   const pend = filtroPendM.valores;
   const per = intervaloPeriodo();
-  const semStatus = visiveis.filter((i) => {
+  const filtroComum = (i, comAtraso) => {
     if (per.de || per.ate) { const dRef = dataReferencia(i); if (dRef && per.de && dRef < per.de) return false; if (dRef && per.ate && dRef > per.ate) return false; }
     if (transp.size && !transp.has(grupoTransp(i))) return false;
     if (pend.size) { const t = tipoPendencia(i.ultPendencia); if (!(pend.has(t) || (t && pend.has('__qualquer')) || (!t && pend.has('__sem')))) return false; }
     if (parado && !(i.diasParado != null && i.diasParado > parado)) return false;
-    if (filtroAtr === 'todas' && !(i.atraso > 0)) return false;
-    if (filtroAtr === 'cliente' && !(i.atrasoCliente > 0)) return false;
-    if (filtroAtr === 'transp_tabela' && !(i.atrasoTransp > 0 && i.prazoOrigem === 'tabela')) return false;
-    if (filtroAtr === 'transp_ssw' && !(i.atrasoSSW > 0)) return false;
+    if (comAtraso) {
+      if (filtroAtr === 'todas' && !(i.atraso > 0)) return false;
+      if (filtroAtr === 'cliente' && !(i.atrasoCliente > 0)) return false;
+      if (filtroAtr === 'transp_tabela' && !(i.atrasoTransp > 0 && i.prazoOrigem === 'tabela')) return false;
+      if (filtroAtr === 'transp_ssw' && !(i.atrasoSSW > 0)) return false;
+    }
     if (vinc) { const x = temXml(i), w = temIntegracao(i); if (vinc === 'ambos' ? !(x && w) : vinc === 'soxml' ? !(x && !w) : !(w && !x)) return false; }
     if (q && !norm([i.nf, i.pedido, i.cliente, i.cidadeDestino, i.ultOcorrencia, i.ultDescricao, i.ultLocal, i.ultPendencia, i.ultPendDescricao, nomeTransportadora(i), i.cnpjTransp, i.chave].join(' ')).includes(q)) return false;
     return true;
-  });
+  };
+  const semStatus = visiveis.filter((i) => filtroComum(i, true));
+  // cards de prazo: mesmos filtros, sem a restrição de "só atrasadas" (o filtro de Atraso escolhe qual prazo vale)
+  const semAtraso = filtroAtr ? visiveis.filter((i) => filtroComum(i, false)) : semStatus;
 
   // Faixas de dias parado (não entregues): 1–3, 4–6 e mais de 6 dias sem ocorrência nova
   const faixaParado = (i) => (i.status === 'entregue' || i.status === 'devolucao' || i.diasParado == null || i.diasParado < 1) ? '' : i.diasParado <= 3 ? 'p13' : i.diasParado <= 6 ? 'p46' : 'p7';
@@ -2478,8 +2501,26 @@ function render() {
     </button>`).join('');
   document.querySelectorAll('[data-parado]').forEach((b) => b.onclick = () => { const k = b.dataset.parado; if (filtroParadoFaixa.has(k)) filtroParadoFaixa.delete(k); else filtroParadoFaixa.add(k); pagina = 1; render(); });
 
-  // Lista: status (card) + faixa de parado (card)
-  let lista = noStatus.filter((i) => !filtroParadoFaixa.size || filtroParadoFaixa.has(faixaParado(i)));
+  // Cards de prazo: dentro / fora do prazo. Referência pelo filtro de Atraso; padrão = prazo negociado (planilha)
+  const ref = REF_PRAZO[filtroAtr] || REF_PRAZO[''];
+  const naSelecao = (i) => (!grupoSt || grupoSt.includes(i.status)) && (!filtroParadoFaixa.size || filtroParadoFaixa.has(faixaParado(i)));
+  const contPr = { dentro: 0, fora: 0 }; let semRef = 0;
+  semAtraso.forEach((i) => { if (!naSelecao(i)) return; const r = situacaoPrazo(i, ref); if (r) contPr[r]++; else semRef++; });
+  const basePr = contPr.dentro + contPr.fora;
+  document.getElementById('kpisPrazoRot').innerHTML = `Prazo de entrega<br><span class="text-[11px] text-slate-400">${esc(ref.rot)}</span>`;
+  document.getElementById('kpisPrazoRot').title = `Referência: ${ref.rot}. Muda pelo filtro "Atraso". Dentro = entregue até a data, ou em aberto com a data ainda não vencida. Fora = entregue depois, ou em aberto com a data vencida. Não entram devoluções, finalizadas e NFs sem essa data (${nBR(semRef)} no filtro).`;
+  document.getElementById('kpisPrazo').innerHTML = [
+    ['dentro', 'Dentro do prazo', 'text-emerald-600', 'border-l-emerald-500'],
+    ['fora', 'Fora do prazo', 'text-red-600', 'border-l-red-500'],
+  ].map(([k, l, c, b]) => `
+    <button data-prazo="${k}" class="chip text-left bg-white rounded-xl shadow-sm p-3 border-2 border-l-4 ${b} ${filtroPrazo.has(k) ? 'border-blue-500' : 'border-y-transparent border-r-transparent'} hover:border-slate-300">
+      <div class="text-xs text-slate-500">${l}</div>
+      <div class="flex items-baseline gap-2"><span class="text-2xl font-semibold ${c}">${nBR(contPr[k])}</span><span class="text-xs text-slate-400">${basePr ? Math.round(contPr[k] / basePr * 100) : 0}%</span></div>
+    </button>`).join('');
+  document.querySelectorAll('[data-prazo]').forEach((b) => b.onclick = () => { const k = b.dataset.prazo; if (filtroPrazo.has(k)) filtroPrazo.delete(k); else filtroPrazo.add(k); pagina = 1; render(); });
+
+  // Lista: status (card) + faixa de parado (card) + prazo (card; usa a base sem a restrição de atraso)
+  let lista = (filtroPrazo.size ? semAtraso.filter((i) => naSelecao(i) && filtroPrazo.has(situacaoPrazo(i, ref))) : noStatus.filter((i) => !filtroParadoFaixa.size || filtroParadoFaixa.has(faixaParado(i))));
   const { campo, dir } = ordenacao;
   lista.sort((a, b) => {
     let va = a[campo], vb = b[campo];
