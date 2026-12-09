@@ -144,7 +144,7 @@
         </label>
         <label class="text-sm text-slate-600 flex items-center gap-2" title="Atraso cliente: NF ainda em aberto (não entregue) depois da Previsão Cliente (relatório de vendas, coluna M; na falta, a do XML). Devoluções ficam de fora.">Atraso
           <select id="filtroAtraso" class="border border-slate-300 rounded-lg px-2 py-1.5 text-sm">
-            <option value="">Todas</option><option value="cliente">Atraso cliente (em aberto)</option><option value="transp">Atraso transportadora (prazo negociado ou SSW)</option><option value="todas">Qualquer atraso (inclui entregues com atraso)</option>
+            <option value="">Todas</option><option value="cliente">Atraso cliente (em aberto)</option><option value="transp_tabela">Atraso transportadora — prazo negociado (planilha)</option><option value="transp_ssw">Atraso transportadora — prazo SSW</option><option value="todas">Qualquer atraso (inclui entregues com atraso)</option>
           </select>
         </label>
         <label class="text-sm text-slate-600 flex items-center gap-2" title="Se a NF tem XML importado e/ou ocorrências enviadas pela transportadora (integração SSW2181)">Vínculo
@@ -2417,7 +2417,8 @@ function render() {
     if (parado && !(i.diasParado != null && i.diasParado > parado)) return false;
     if (filtroAtr === 'todas' && !(i.atraso > 0)) return false;
     if (filtroAtr === 'cliente' && !(i.atrasoCliente > 0)) return false;
-    if (filtroAtr === 'transp' && !(i.atrasoTransp > 0)) return false;
+    if (filtroAtr === 'transp_tabela' && !(i.atrasoTransp > 0 && i.prazoOrigem === 'tabela')) return false;
+    if (filtroAtr === 'transp_ssw' && !(i.atrasoTransp > 0 && i.prazoOrigem === 'ssw')) return false;
     if (vinc) { const x = temXml(i), w = temIntegracao(i); if (vinc === 'ambos' ? !(x && w) : vinc === 'soxml' ? !(x && !w) : !(w && !x)) return false; }
     if (q && !norm([i.nf, i.pedido, i.cliente, i.cidadeDestino, i.ultOcorrencia, i.ultDescricao, i.ultLocal, i.ultPendencia, i.ultPendDescricao, nomeTransportadora(i), i.cnpjTransp, i.chave].join(' ')).includes(q)) return false;
     return true;
