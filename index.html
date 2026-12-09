@@ -144,7 +144,7 @@
         </label>
         <label class="text-sm text-slate-600 flex items-center gap-2" title="Atraso cliente: NF ainda em aberto (não entregue) depois da Previsão Cliente (relatório de vendas, coluna M; na falta, a do XML). Devoluções ficam de fora.">Atraso
           <select id="filtroAtraso" class="border border-slate-300 rounded-lg px-2 py-1.5 text-sm">
-            <option value="">Todas</option><option value="cliente">Atraso cliente (em aberto)</option><option value="transp_tabela">Atraso transportadora — prazo negociado (planilha)</option><option value="transp_ssw">Atraso transportadora — prazo SSW</option><option value="todas">Qualquer atraso (inclui entregues com atraso)</option>
+            <option value="">Todas</option><option value="cliente">Atraso cliente (em aberto)</option><option value="transp_tabela">Atraso transportadora — prazo negociado (planilha)</option><option value="transp_ssw">Atraso transportadora — prazo SSW (todas as NFs)</option><option value="todas">Qualquer atraso (inclui entregues com atraso)</option>
           </select>
         </label>
         <label class="text-sm text-slate-600 flex items-center gap-2" title="Se a NF tem XML importado e/ou ocorrências enviadas pela transportadora (integração SSW2181)">Vínculo
@@ -1496,6 +1496,7 @@ function somarDiasUteis(iso, n) {
   return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 }
 function calcularPrazoNegociado(it) {
+  it.atrasoSSW = diasAtrasoAte(it, it.prevISO);
   it.prazoNeg = ''; it.prazoDias = null; it.atrasoTransp = 0; it.prazoTabela = ''; it.prazoOrigem = ''; it.prazoMotivo = '';
   if (!prazosCarregados) return;
   const cep = Number(soDig(it.cep)), t = tabelaDaNF(it);
@@ -1506,9 +1507,15 @@ function calcularPrazoNegociado(it) {
     it.prazoOrigem = 'ssw'; it.prazoNeg = String(it.prevISO).slice(0, 10);
     it.prazoMotivo = !t ? 'transportadora sem tabela de prazos' : !cep ? 'NF sem CEP de destino' : p == null ? 'CEP não encontrado na tabela ' + t.nome : 'NF sem data de romaneio';
   } else return;
-  const lim = new Date(it.prazoNeg + 'T23:59:59');
-  if (it.dataEntregaVis) { const ent = new Date(it.dataEntregaVis.slice(0, 10) + 'T12:00:00'); if (ent > lim) it.atrasoTransp = Math.ceil((ent - lim) / 86400000); }
-  else if (!STATUS_FINAL.has(it.status) && it.status !== 'devolucao' && !it.emDevolucao && Date.now() > lim) it.atrasoTransp = Math.ceil((Date.now() - lim) / 86400000);
+  it.atrasoTransp = diasAtrasoAte(it, it.prazoNeg);
+}
+// dias de atraso em relação a uma data limite: entregue depois dela, ou ainda em aberto com ela vencida (devoluções fora)
+function diasAtrasoAte(it, limIso) {
+  if (!limIso) return 0;
+  const lim = new Date(String(limIso).slice(0, 10) + 'T23:59:59');
+  if (it.dataEntregaVis) { const ent = new Date(it.dataEntregaVis.slice(0, 10) + 'T12:00:00'); return ent > lim ? Math.ceil((ent - lim) / 86400000) : 0; }
+  if (!STATUS_FINAL.has(it.status) && it.status !== 'devolucao' && !it.emDevolucao && Date.now() > lim) return Math.ceil((Date.now() - lim) / 86400000);
+  return 0;
 }
 // confirmação antes de gravar: faixas por transportadora e as linhas que ficam de fora (transportadora + cidade)
 function confirmarPrazos(porTransp, fora) {
@@ -2418,7 +2425,7 @@ function render() {
     if (filtroAtr === 'todas' && !(i.atraso > 0)) return false;
     if (filtroAtr === 'cliente' && !(i.atrasoCliente > 0)) return false;
     if (filtroAtr === 'transp_tabela' && !(i.atrasoTransp > 0 && i.prazoOrigem === 'tabela')) return false;
-    if (filtroAtr === 'transp_ssw' && !(i.atrasoTransp > 0 && i.prazoOrigem === 'ssw')) return false;
+    if (filtroAtr === 'transp_ssw' && !(i.atrasoSSW > 0)) return false;
     if (vinc) { const x = temXml(i), w = temIntegracao(i); if (vinc === 'ambos' ? !(x && w) : vinc === 'soxml' ? !(x && !w) : !(w && !x)) return false; }
     if (q && !norm([i.nf, i.pedido, i.cliente, i.cidadeDestino, i.ultOcorrencia, i.ultDescricao, i.ultLocal, i.ultPendencia, i.ultPendDescricao, nomeTransportadora(i), i.cnpjTransp, i.chave].join(' ')).includes(q)) return false;
     return true;
@@ -2765,7 +2772,7 @@ document.getElementById('btnExportar').onclick = () => {
     'NF': i.nf, 'Pedido': i.pedido, 'Chave NF-e': i.chave, 'Cliente': i.cliente, 'Destino': i.cidadeDestino,
     'Status': (STATUS[i.status] || {}).label, 'Data de entrega': fmtSoData(i.dataEntregaVis), 'Última pendência': i.ultPendencia || '', 'Descrição pendência': i.ultPendDescricao || '', 'Data última pendência': fmtSoData(i.ultPendData), 'Local pendência': i.ultPendLocal || '', 'Qtd. pendências': i.qtdPendencias || 0, 'Última ocorrência': i.ultOcorrencia || i.mensagem || '', 'Descrição': i.ultDescricao || '',
     'Data última ocorrência': fmtSoData(i.ultData), 'Local': i.ultLocal, 'Dias parado': i.diasParado ?? '', 'Dias em trânsito': i.diasTotal ?? '',
-    'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtSoData(i.emissao), 'Emissão CT-e': fmtSoData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtSoData(i.prevCliente), 'Prev. transportadora': fmtSoData(i.prevISO), 'Dias de atraso': i.atraso || '', 'Atraso cliente (dias, em aberto)': i.atrasoCliente || '', 'Data do pedido': fmtSoData(i.dataPedido), 'Saída da NF': fmtSoData(i.saidaNF), 'Entrada na expedição': fmtSoData(i.entradaExpedicao), 'Data do romaneio': fmtSoData(i.dataRomaneio), 'Nº do romaneio': i.nroRomaneio || '', 'CEP destino': i.cep || '', 'Prazo transportadora': fmtSoData(i.prazoNeg), 'Origem do prazo': i.prazoOrigem === 'ssw' ? 'Previsão SSW (' + i.prazoMotivo + ')' : i.prazoOrigem === 'tabela' ? 'Tabela negociada' : '', 'Prazo (dias úteis)': i.prazoDias ?? '', 'Tabela de prazo': i.prazoTabela || '', 'Atraso transportadora (dias)': i.atrasoTransp || '', 'Agendamento': i.agendamento ? fmtSoData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtSoData(i.consultadoEm), 'Finalização': i.resolvido ? ((FINALIZACOES.find((f) => f.k === i.resolvido.tipo) || {}).label || i.resolvido.tipo) : '', 'Finalizado por': i.resolvido?.por || '', 'Finalizado em': i.resolvido ? fmtSoData(i.resolvido.em) : '', 'Obs. finalização': i.resolvido?.obs || '', 'Status do rastreio': i.resolvido && STATUS[i.statusRastreio] ? STATUS[i.statusRastreio].label : '',
+    'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtSoData(i.emissao), 'Emissão CT-e': fmtSoData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtSoData(i.prevCliente), 'Prev. transportadora': fmtSoData(i.prevISO), 'Dias de atraso': i.atraso || '', 'Atraso cliente (dias, em aberto)': i.atrasoCliente || '', 'Data do pedido': fmtSoData(i.dataPedido), 'Saída da NF': fmtSoData(i.saidaNF), 'Entrada na expedição': fmtSoData(i.entradaExpedicao), 'Data do romaneio': fmtSoData(i.dataRomaneio), 'Nº do romaneio': i.nroRomaneio || '', 'CEP destino': i.cep || '', 'Prazo transportadora': fmtSoData(i.prazoNeg), 'Origem do prazo': i.prazoOrigem === 'ssw' ? 'Previsão SSW (' + i.prazoMotivo + ')' : i.prazoOrigem === 'tabela' ? 'Tabela negociada' : '', 'Prazo (dias úteis)': i.prazoDias ?? '', 'Tabela de prazo': i.prazoTabela || '', 'Atraso transportadora (dias)': i.atrasoTransp || '', 'Atraso pelo prazo SSW (dias)': i.atrasoSSW || '', 'Agendamento': i.agendamento ? fmtSoData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtSoData(i.consultadoEm), 'Finalização': i.resolvido ? ((FINALIZACOES.find((f) => f.k === i.resolvido.tipo) || {}).label || i.resolvido.tipo) : '', 'Finalizado por': i.resolvido?.por || '', 'Finalizado em': i.resolvido ? fmtSoData(i.resolvido.em) : '', 'Obs. finalização': i.resolvido?.obs || '', 'Status do rastreio': i.resolvido && STATUS[i.statusRastreio] ? STATUS[i.statusRastreio].label : '',
   }));
   const ws = XLSX.utils.json_to_sheet(linhas);
   ws['!cols'] = Object.keys(linhas[0]).map((k) => ({ wch: Math.min(45, Math.max(10, k.length + 2, ...linhas.map((l) => String(l[k] ?? '').length))) }));
