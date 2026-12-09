@@ -1490,32 +1490,60 @@ function calcularPrazoNegociado(it) {
   if (it.dataEntregaVis) { const ent = new Date(it.dataEntregaVis.slice(0, 10) + 'T12:00:00'); if (ent > lim) it.atrasoTransp = Math.ceil((ent - lim) / 86400000); }
   else if (!STATUS_FINAL.has(it.status) && it.status !== 'devolucao' && !it.emDevolucao && Date.now() > lim) it.atrasoTransp = Math.ceil((Date.now() - lim) / 86400000);
 }
+// confirmação antes de gravar: faixas por transportadora e as linhas que ficam de fora (transportadora + cidade)
+function confirmarPrazos(porTransp, fora) {
+  return new Promise((ok) => {
+    const n = (v) => v.toLocaleString('pt-BR');
+    const el = document.createElement('div');
+    el.className = 'fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4';
+    el.innerHTML = `<div class="bg-white rounded-xl shadow-xl w-full max-w-3xl max-h-[90vh] flex flex-col">
+      <div class="px-5 py-4 border-b border-slate-100"><h3 class="font-semibold text-slate-800">Importar tabela de prazos</h3>
+        <p class="text-xs text-slate-500 mt-0.5">A tabela de cada transportadora abaixo substitui a anterior dela.</p></div>
+      <div class="px-5 py-3 overflow-y-auto space-y-4">
+        <div class="flex flex-wrap gap-2">${[...porTransp.entries()].map(([t, f]) => `<span class="px-2 py-1 rounded-lg bg-slate-100 text-xs text-slate-700"><b>${esc(t)}</b> · ${n(f.length)} faixas</span>`).join('')}</div>
+        ${fora.length ? `<div><div class="text-sm font-medium text-amber-700 mb-1">${n(fora.length)} linha(s) ficam de fora (CEP ou prazo inválido):</div>
+          <table class="w-full text-xs"><thead class="bg-slate-50 text-slate-500"><tr><th class="text-left px-2 py-1">Transportadora</th><th class="text-left px-2 py-1">Cidade</th><th class="text-left px-2 py-1">UF</th><th class="text-left px-2 py-1">CEP inicial</th><th class="text-left px-2 py-1">CEP final</th><th class="text-left px-2 py-1">Prazo</th><th class="text-left px-2 py-1">Motivo</th></tr></thead>
+          <tbody>${fora.map((x) => `<tr class="border-t border-slate-100"><td class="px-2 py-1 font-medium">${esc(x.transp)}</td><td class="px-2 py-1">${esc(x.cidade)}</td><td class="px-2 py-1">${esc(x.uf)}</td><td class="px-2 py-1">${esc(x.ini) || '—'}</td><td class="px-2 py-1">${esc(x.fim) || '—'}</td><td class="px-2 py-1">${esc(x.prazo) || '—'}</td><td class="px-2 py-1 text-amber-700">${esc(x.motivo)}</td></tr>`).join('')}</tbody></table></div>`
+        : '<div class="text-sm text-emerald-700">Todas as linhas têm CEP e prazo válidos.</div>'}
+      </div>
+      <div class="px-5 py-3 border-t border-slate-100 flex justify-end gap-2">
+        <button data-r="0" class="px-4 py-2 rounded-lg border border-slate-300 hover:bg-slate-50">Cancelar</button>
+        <button data-r="1" class="px-4 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 font-medium">Importar ${n([...porTransp.values()].reduce((a, f) => a + f.length, 0))} faixas</button>
+      </div></div>`;
+    el.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => { el.remove(); ok(b.dataset.r === '1'); });
+    document.body.appendChild(el);
+  });
+}
 async function importarPrazos(arquivo) {
   if (!arquivo) return;
   if (!usuario) return toast('Faça login primeiro.');
   toast('Lendo a tabela de prazos…');
   try {
     const wb = XLSX.read(await arquivo.arrayBuffer(), { type: 'array', dense: true });
-    const porTransp = new Map(); let lidas = 0, invalidas = 0;
+    const porTransp = new Map(), foraLista = []; let lidas = 0, invalidas = 0;
     for (const nomeAba of wb.SheetNames) {
       const linhas = XLSX.utils.sheet_to_json(wb.Sheets[nomeAba], { header: 1, blankrows: false, defval: '' });
       const ih = linhas.findIndex((l) => l.some((c) => norm(c) === 'cepinicial'));
       if (ih < 0) continue;
       const cab = linhas[ih].map(norm), col = (n) => cab.indexOf(n);
-      const cT = col('transportadora'), cI = col('cepinicial'), cF = col('cepfinal'), cP = col('prazo');
+      const cT = col('transportadora'), cI = col('cepinicial'), cF = col('cepfinal'), cP = col('prazo'), cC = col('cidadedestino'), cU = col('ufdestino');
       if ([cT, cI, cF, cP].some((x) => x < 0)) continue;
       for (const l of linhas.slice(ih + 1)) {
         const nome = String(l[cT] || '').trim(); if (!nome) continue;
         const a = Number(soDig(l[cI])), b = Number(soDig(l[cF])), p = Number(String(l[cP]).replace(',', '.'));
         lidas++;
-        if (!a || !b || !(p >= 0) || b < a) { invalidas++; continue; }
+        if (!a || !b || !(p >= 0) || b < a) {
+          invalidas++;
+          foraLista.push({ transp: nome, cidade: cC >= 0 ? String(l[cC] || '').trim() : '', uf: cU >= 0 ? String(l[cU] || '').trim() : '', ini: String(l[cI] ?? '').trim(), fim: String(l[cF] ?? '').trim(), prazo: String(l[cP] ?? '').trim(),
+            motivo: !a || !b ? 'CEP inválido ou vazio' : b < a ? 'CEP final menor que o inicial' : 'prazo inválido' });
+          continue;
+        }
         const k = nome.toUpperCase(); if (!porTransp.has(k)) porTransp.set(k, []);
         porTransp.get(k).push(`${a},${b},${Math.round(p)}`);
       }
     }
     if (!porTransp.size) return toast('Não encontrei as colunas Transportadora, Cep Inicial, Cep Final e prazo.');
-    const resumo = [...porTransp.entries()].map(([n, f]) => `${n}: ${f.length.toLocaleString('pt-BR')} faixas`).join('\n');
-    if (!confirm(`Importar a tabela de prazos?\n\n${resumo}\n\n${invalidas ? invalidas + ' linha(s) sem CEP/prazo válido ficam de fora.\n' : ''}A tabela de cada transportadora acima substitui a anterior dela.`)) return;
+    if (!(await confirmarPrazos(porTransp, foraLista))) return;
     const em = firebase.firestore.FieldValue.serverTimestamp();
     for (const [nome, faixas] of porTransp) {
       const id = norm(nome).toUpperCase() || 'SEMNOME';
