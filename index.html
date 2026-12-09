@@ -1450,10 +1450,14 @@ async function carregarPrazos() {
   } catch (e) { console.warn('[Prazos]', e); }
 }
 // tabela da transportadora da NF: pelo grupo (raiz do CNPJ); senão, pelo nome da tabela contido no nome da transportadora
+// transportadoras sem tabela própria que usam a tabela de outra (Rodoligue e US Cargo -> TEMPO JUSTO)
+const PRAZO_USA_TABELA = [{ raizes: ['39400855', '13787042'], rx: /rodoligue|uscargo/, tabela: 'R05726689' }];
 function tabelaDaNF(it) {
   atualizarMapaExp();
   const g = grupoTransp(it); if (tabelasPrazo.has(g)) return tabelasPrazo.get(g);
-  const n = norm(nomeTransportadora(it)); if (!n) return null;
+  const n = norm(nomeTransportadora(it));
+  for (const a of PRAZO_USA_TABELA) if ((a.raizes.includes(g.slice(1)) || a.rx.test(n)) && tabelasPrazo.has(a.tabela)) return tabelasPrazo.get(a.tabela);
+  if (!n) return null;
   for (const [k, t] of tabelasPrazo) if (k[0] === 'N' && n.includes(k.slice(1))) return t;
   return null;
 }
