@@ -86,7 +86,7 @@
         🛒 Importar vendas (Excel)
         <input type="file" id="inputVendas" accept=".xlsx,.xls,.csv" class="hidden">
       </label>
-      <label class="px-4 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 cursor-pointer font-medium" title="Tabela de prazos negociados (colunas Transportadora, cidade_destino, uf_destino, Cep Inicial, Cep Final, prazo). O prazo conta em dias úteis a partir do dia seguinte ao romaneio (D+1), pelo CEP de destino da NF.">
+      <label class="px-4 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 cursor-pointer font-medium" title="Tabela de prazos negociados (colunas Transportadora, cidade_destino, uf_destino, Cep Inicial, Cep Final, prazo). O prazo conta em dias úteis (sem sábados, domingos e feriados nacionais) a partir do dia seguinte ao romaneio (D+1), pelo CEP de destino da NF.">
         🚚 Importar Prazo Transportadora
         <input type="file" id="inputPrazos" accept=".xlsx,.xls,.csv" class="hidden">
       </label>
@@ -1470,10 +1470,30 @@ function prazoPorCep(t, cep) {
   for (; j >= 0 && t.maxFim[j] >= cep; j--) if (t.fim[j] >= cep) { const larg = t.fim[j] - t.ini[j]; if (!melhor || larg < melhor.larg) melhor = { larg, prazo: t.prazo[j] }; }
   const r = melhor ? melhor.prazo : null; cachePrazoCep.set(k, r); return r;
 }
+// feriados nacionais: fixos (Confraternização, Tiradentes, Trabalho, Independência, Aparecida, Finados,
+// Proclamação da República, Consciência Negra, Natal) + Sexta-feira Santa (2 dias antes da Páscoa)
+const cacheFeriados = new Map();
+function feriadosNacionais(ano) {
+  if (cacheFeriados.has(ano)) return cacheFeriados.get(ano);
+  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const pascoa = new Date(ano, Math.floor((h + l - 7 * m + 114) / 31) - 1, ((h + l - 7 * m + 114) % 31) + 1, 12);
+  const sextaSanta = new Date(pascoa); sextaSanta.setDate(pascoa.getDate() - 2);
+  const p2 = (x) => String(x).padStart(2, '0'), isoD = (dt) => `${dt.getFullYear()}-${p2(dt.getMonth() + 1)}-${p2(dt.getDate())}`;
+  const set = new Set(['01-01', '04-21', '05-01', '09-07', '10-12', '11-02', '11-15', '11-20', '12-25'].map((md) => `${ano}-${md}`));
+  set.add(isoD(sextaSanta));
+  cacheFeriados.set(ano, set); return set;
+}
+// soma N dias úteis (sem sábados, domingos e feriados nacionais), contando a partir do dia seguinte (D+1)
 function somarDiasUteis(iso, n) {
   const d = new Date(iso.slice(0, 10) + 'T12:00:00');
-  for (let k = 0; k < n;) { d.setDate(d.getDate() + 1); const w = d.getDay(); if (w !== 0 && w !== 6) k++; }
-  return d.toISOString().slice(0, 10);
+  const p2 = (x) => String(x).padStart(2, '0');
+  for (let k = 0; k < n;) {
+    d.setDate(d.getDate() + 1);
+    const w = d.getDay(), dia = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+    if (w !== 0 && w !== 6 && !feriadosNacionais(d.getFullYear()).has(dia)) k++;
+  }
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 }
 function calcularPrazoNegociado(it) {
   it.prazoNeg = ''; it.prazoDias = null; it.atrasoTransp = 0; it.prazoTabela = ''; it.prazoOrigem = ''; it.prazoMotivo = '';
