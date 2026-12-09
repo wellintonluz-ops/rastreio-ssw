@@ -86,6 +86,10 @@
         🛒 Importar vendas (Excel)
         <input type="file" id="inputVendas" accept=".xlsx,.xls,.csv" class="hidden">
       </label>
+      <label class="px-4 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 cursor-pointer font-medium" title="Tabela de prazos negociados (colunas Transportadora, cidade_destino, uf_destino, Cep Inicial, Cep Final, prazo). O prazo conta em dias úteis a partir do dia seguinte ao romaneio (D+1), pelo CEP de destino da NF.">
+        🚚 Importar Prazo Transportadora
+        <input type="file" id="inputPrazos" accept=".xlsx,.xls,.csv" class="hidden">
+      </label>
       <div id="infoImport" class="order-last w-full text-xs text-slate-500 flex flex-wrap gap-x-5 gap-y-1 pt-1"></div>
       <div class="w-px h-8 bg-slate-200 mx-1"></div>
       <button id="btnAtualizarPend" class="px-4 py-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 font-medium">⟳ Atualizar não entregues</button>
@@ -140,7 +144,7 @@
         </label>
         <label class="text-sm text-slate-600 flex items-center gap-2" title="Atraso cliente: NF ainda em aberto (não entregue) depois da Previsão Cliente (relatório de vendas, coluna M; na falta, a do XML). Devoluções ficam de fora.">Atraso
           <select id="filtroAtraso" class="border border-slate-300 rounded-lg px-2 py-1.5 text-sm">
-            <option value="">Todas</option><option value="cliente">Atraso cliente (em aberto)</option><option value="todas">Qualquer atraso (inclui entregues com atraso)</option>
+            <option value="">Todas</option><option value="cliente">Atraso cliente (em aberto)</option><option value="transp">Atraso transportadora (prazo negociado)</option><option value="todas">Qualquer atraso (inclui entregues com atraso)</option>
           </select>
         </label>
         <label class="text-sm text-slate-600 flex items-center gap-2" title="Se a NF tem XML importado e/ou ocorrências enviadas pela transportadora (integração SSW2181)">Vínculo
@@ -446,7 +450,7 @@ const LS_PERIODO = 'rastreioSSW.v2.periodo';
 const LS_PERIODO2 = 'rastreioSSW.v2.periodoEmissao'; // { p: preset, de, ate }
 let mesesPeriodo = (() => { try { const v = localStorage.getItem(LS_PERIODO); return v === null ? 3 : Number(v); } catch { return 3; } })(); // 0 = tudo
 const IMPORTAR_A_PARTIR_DE = '2026-11-01'; // importação aceita só NFs emitidas a partir desta data
-const CAMPOS_SALVOS = ['transpExp', 'vendaV', 'nroRomaneio', 'dataEntrega', 'semDataEntrega', 'resolvido', 'statusRastreio', 'transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
+const CAMPOS_SALVOS = ['cep', 'transpExp', 'vendaV', 'nroRomaneio', 'dataEntrega', 'semDataEntrega', 'resolvido', 'statusRastreio', 'transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
   'origem', 'adicionadoEm', 'adicionadoPor', 'status', 'mensagem', 'erroApi', 'ultOcorrencia', 'ultDescricao', 'ultData', 'ultLocal',
   'ultPendencia', 'ultPendDescricao', 'ultPendData', 'ultPendLocal', 'qtdPendencias', 'recebedor', 'agendamento', 'linkComprovante',
   'primData', 'consultadoEm', 'fonte', 'qtdWS', 'cnpjTransp'];
@@ -1002,7 +1006,7 @@ function soDig(v) { return (v == null ? '' : String(v)).replace(/\D/g, ''); }
 function nfDaChave(ch) { return ch.length === 44 ? String(Number(ch.slice(25, 34))) : ''; }
 function chaveItem(it) { return it.chave || (it.nf ? 'NF' + it.nf : '') || (it.pedido ? 'P' + it.pedido : ''); }
 
-const CAMPOS_IMPORTADOS = ['chave', 'nf', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'emissao', 'transportadora', 'valor', 'cnpjTranspNF', 'transpXmlAlt'];
+const CAMPOS_IMPORTADOS = ['cep', 'chave', 'nf', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'emissao', 'transportadora', 'valor', 'cnpjTranspNF', 'transpXmlAlt'];
 function novoItem(dados) {
   const it = { nf: '', chave: '', pedido: '', cliente: '', cidadeDestino: '', status: 'pendente',
     adicionadoEm: new Date().toISOString(), adicionadoPor: usuario ? usuario.email : '', ...dados };
@@ -1158,6 +1162,7 @@ function lerXmlNFe(texto) {
     pedido: t(inf.getElementsByTagName('compra')[0], 'xPed') || t(inf, 'xPed'),
     cliente: t(dest, 'xNome'),
     cidadeDestino: ender ? [t(ender, 'xMun'), t(ender, 'UF')].filter(Boolean).join(' / ') : '',
+    cep: ender ? soDig(t(ender, 'CEP')) : '',
     previsao: prev,
     emissao: (t(ide, 'dhEmi') || t(ide, 'dEmi')).slice(0, 19),
     transportadora: t(transp, 'xNome'),
@@ -1419,6 +1424,102 @@ function lerPlanilhaVendas(buf) {
   ignoradas = ignoradasNF.size;
   return { porNF, lidas, ignoradas, ignoradasNF, colunas: cab.filter((h, j) => h && !COLUNAS_FORA_VENDA.includes(ncab[j])) };
 }
+/* --- Prazos negociados com as transportadoras (tabela por faixa de CEP) ---
+   Firebase: rastreio_prazos/{TRANSPORTADORA} = { nome, raiz, faixas: "cepIni,cepFim,prazo;..." }.
+   Prazo = dias úteis contados a partir do dia seguinte à data do romaneio (D+1), pelo CEP de destino da NF. */
+const COL_PRAZOS = 'rastreio_prazos';
+// nome na tabela (fantasia/abreviado) -> raiz do CNPJ; nomes fora da lista são ligados pelo nome da transportadora
+const PRAZO_RAIZES = { ARLETE: '72090442', BNRV: '30621082', CDJ: '18209489', FLYVILLE: '04455308', FRETEX: '62788059', JADLOG: '04884082', LOGTEMPO: '56941472', OCT: '35632522', RODOVIASUL: '90863325', TEMPOJUSTO: '05726689', TRANSOLIVEIRA: '78815958', TRILOG: '58578490' };
+let tabelasPrazo = new Map(); // chave do grupo (R+raiz ou N+nome) -> { nome, ini[], fim[], prazo[], maxFim[] }
+let prazosCarregados = false;
+function montarTabelaPrazo(d) {
+  const linhas = String(d.faixas || '').split(';').map((x) => x.split(',').map(Number)).filter((x) => x.length === 3 && x.every((n) => Number.isFinite(n)));
+  linhas.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const t = { nome: d.nome, ini: [], fim: [], prazo: [], maxFim: [] };
+  let mx = -1;
+  for (const [a, b, p] of linhas) { t.ini.push(a); t.fim.push(b); t.prazo.push(p); mx = Math.max(mx, b); t.maxFim.push(mx); }
+  return t;
+}
+async function carregarPrazos() {
+  try {
+    const snap = await db.collection(COL_PRAZOS).get();
+    tabelasPrazo = new Map();
+    snap.docs.forEach((doc) => { const d = doc.data(); const k = d.raiz ? 'R' + d.raiz : 'N' + norm(d.nome); tabelasPrazo.set(k, montarTabelaPrazo(d)); });
+    prazosCarregados = true; cachePrazoCep.clear();
+    if (itens.length) render();
+  } catch (e) { console.warn('[Prazos]', e); }
+}
+// tabela da transportadora da NF: pelo grupo (raiz do CNPJ); senão, pelo nome da tabela contido no nome da transportadora
+function tabelaDaNF(it) {
+  atualizarMapaExp();
+  const g = grupoTransp(it); if (tabelasPrazo.has(g)) return tabelasPrazo.get(g);
+  const n = norm(nomeTransportadora(it)); if (!n) return null;
+  for (const [k, t] of tabelasPrazo) if (k[0] === 'N' && n.includes(k.slice(1))) return t;
+  return null;
+}
+const cachePrazoCep = new Map();
+function prazoPorCep(t, cep) {
+  const k = t.nome + '|' + cep; if (cachePrazoCep.has(k)) return cachePrazoCep.get(k);
+  // última faixa com início <= CEP; volta enquanto ainda pode haver faixa cobrindo (maxFim). Faixas sobrepostas: vale a mais estreita.
+  let lo = 0, hi = t.ini.length - 1, j = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (t.ini[m] <= cep) { j = m; lo = m + 1; } else hi = m - 1; }
+  let melhor = null;
+  for (; j >= 0 && t.maxFim[j] >= cep; j--) if (t.fim[j] >= cep) { const larg = t.fim[j] - t.ini[j]; if (!melhor || larg < melhor.larg) melhor = { larg, prazo: t.prazo[j] }; }
+  const r = melhor ? melhor.prazo : null; cachePrazoCep.set(k, r); return r;
+}
+function somarDiasUteis(iso, n) {
+  const d = new Date(iso.slice(0, 10) + 'T12:00:00');
+  for (let k = 0; k < n;) { d.setDate(d.getDate() + 1); const w = d.getDay(); if (w !== 0 && w !== 6) k++; }
+  return d.toISOString().slice(0, 10);
+}
+function calcularPrazoNegociado(it) {
+  it.prazoNeg = ''; it.prazoDias = null; it.atrasoTransp = 0; it.prazoTabela = '';
+  if (!prazosCarregados || !it.dataRomaneio) return;
+  const cep = Number(soDig(it.cep)); if (!cep) return;
+  const t = tabelaDaNF(it); if (!t) return;
+  const p = prazoPorCep(t, cep); if (p == null) return;
+  it.prazoDias = p; it.prazoTabela = t.nome; it.prazoNeg = somarDiasUteis(it.dataRomaneio, p);
+  const lim = new Date(it.prazoNeg + 'T23:59:59');
+  if (it.dataEntregaVis) { const ent = new Date(it.dataEntregaVis.slice(0, 10) + 'T12:00:00'); if (ent > lim) it.atrasoTransp = Math.ceil((ent - lim) / 86400000); }
+  else if (!STATUS_FINAL.has(it.status) && it.status !== 'devolucao' && !it.emDevolucao && Date.now() > lim) it.atrasoTransp = Math.ceil((Date.now() - lim) / 86400000);
+}
+async function importarPrazos(arquivo) {
+  if (!arquivo) return;
+  if (!usuario) return toast('Faça login primeiro.');
+  toast('Lendo a tabela de prazos…');
+  try {
+    const wb = XLSX.read(await arquivo.arrayBuffer(), { type: 'array', dense: true });
+    const porTransp = new Map(); let lidas = 0, invalidas = 0;
+    for (const nomeAba of wb.SheetNames) {
+      const linhas = XLSX.utils.sheet_to_json(wb.Sheets[nomeAba], { header: 1, blankrows: false, defval: '' });
+      const ih = linhas.findIndex((l) => l.some((c) => norm(c) === 'cepinicial'));
+      if (ih < 0) continue;
+      const cab = linhas[ih].map(norm), col = (n) => cab.indexOf(n);
+      const cT = col('transportadora'), cI = col('cepinicial'), cF = col('cepfinal'), cP = col('prazo');
+      if ([cT, cI, cF, cP].some((x) => x < 0)) continue;
+      for (const l of linhas.slice(ih + 1)) {
+        const nome = String(l[cT] || '').trim(); if (!nome) continue;
+        const a = Number(soDig(l[cI])), b = Number(soDig(l[cF])), p = Number(String(l[cP]).replace(',', '.'));
+        lidas++;
+        if (!a || !b || !(p >= 0) || b < a) { invalidas++; continue; }
+        const k = nome.toUpperCase(); if (!porTransp.has(k)) porTransp.set(k, []);
+        porTransp.get(k).push(`${a},${b},${Math.round(p)}`);
+      }
+    }
+    if (!porTransp.size) return toast('Não encontrei as colunas Transportadora, Cep Inicial, Cep Final e prazo.');
+    const resumo = [...porTransp.entries()].map(([n, f]) => `${n}: ${f.length.toLocaleString('pt-BR')} faixas`).join('\n');
+    if (!confirm(`Importar a tabela de prazos?\n\n${resumo}\n\n${invalidas ? invalidas + ' linha(s) sem CEP/prazo válido ficam de fora.\n' : ''}A tabela de cada transportadora acima substitui a anterior dela.`)) return;
+    const em = firebase.firestore.FieldValue.serverTimestamp();
+    for (const [nome, faixas] of porTransp) {
+      const id = norm(nome).toUpperCase() || 'SEMNOME';
+      await db.collection(COL_PRAZOS).doc(id).set({ nome, raiz: PRAZO_RAIZES[norm(nome).toUpperCase()] || '', faixas: faixas.join(';'), linhas: faixas.length, em, por: usuario.email, arquivo: arquivo.name });
+    }
+    try { await db.collection(COL_IMPORT).add({ tipo: 'prazos', em, por: usuario.email, arquivos: [arquivo.name], linhas: lidas, transportadoras: porTransp.size, faixas: [...porTransp.values()].reduce((a, f) => a + f.length, 0) }); } catch (e) { console.warn(e); }
+    await carregarPrazos();
+    const comPrazo = visiveis.filter((i) => i.prazoNeg).length, semCep = visiveis.filter((i) => i.dataRomaneio && !soDig(i.cep)).length;
+    toast(`Prazos importados: ${porTransp.size} transportadora(s). ${comPrazo.toLocaleString('pt-BR')} NFs com prazo negociado` + (semCep ? ` · ${semCep.toLocaleString('pt-BR')} com romaneio mas sem CEP (reimporte o XML)` : '') + '.', 9000);
+  } catch (e) { console.error(e); toast('Erro ao importar a tabela de prazos: ' + e.message); }
+}
 async function importarVendas(arquivo) {
   if (!arquivo) return;
   if (!baseCarregada) { toast('Aguarde a base terminar de carregar para importar.'); return; }
@@ -1526,6 +1627,7 @@ async function importarArquivos(arquivos) {
 
 document.getElementById('inputArquivo').onchange = (ev) => { const fs = [...ev.target.files]; ev.target.value = ''; importarArquivos(fs); };
 document.getElementById('inputVendas').onchange = (ev) => { const f = ev.target.files[0]; ev.target.value = ''; importarVendas(f); };
+document.getElementById('inputPrazos').onchange = (ev) => { const f = ev.target.files[0]; ev.target.value = ''; importarPrazos(f); };
 // arrastar e soltar arquivos em qualquer lugar da página
 document.addEventListener('dragover', (e) => { if (usuario) { e.preventDefault(); document.body.classList.add('ring-4', 'ring-blue-400', 'ring-inset'); } });
 document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('ring-4', 'ring-blue-400', 'ring-inset'); });
@@ -1578,6 +1680,7 @@ async function rodarAuto() {
   chipAuto();
 }
 function iniciarAuto() {
+  carregarPrazos();
   clearInterval(window.__autoT);
   autoProxima = Date.now() + 2 * 60000; // primeira rodada 2 min depois de abrir
   chipAuto();
@@ -1592,6 +1695,7 @@ function iniciarAuto() {
     ultImport = {
       xml: docs.find((x) => !x.tipo && !(x.arquivos || []).includes('(digitado)')),
       vendas: docs.find((x) => x.tipo === 'vendas'),
+      prazos: docs.find((x) => x.tipo === 'prazos'),
     };
     mostrarInfoImport();
   }, (e) => console.warn('[Importações]', e)); } catch (e) { console.warn('[Importações]', e); }
@@ -1609,7 +1713,8 @@ function mostrarInfoImport() {
   }
   const bloco = (rot, x, nf, txtNf) => `<span title="${x ? esc((x.arquivos || []).join(', ')) : ''}"><b class="text-slate-600">${rot}:</b> ${x ? `importado em <b class="text-slate-700">${quando(x)}</b> por ${esc(quem(x))}` : 'nenhuma importação registrada'}${nf ? ` · NF mais recente: <b class="text-slate-700">${esc(String(nf.nf))}</b> ${txtNf}` : ''}</span>`;
   el.innerHTML = bloco('Último XML', ultImport.xml, nfXml, nfXml ? `(emitida em ${fmtData(nfXml.emissao)})` : '') +
-    bloco('Último relatório de vendas', ultImport.vendas, nfVenda, nfVenda ? `(saída em ${fmtDia(nfVenda.saidaNF)})` : '');
+    bloco('Último relatório de vendas', ultImport.vendas, nfVenda, nfVenda ? `(saída em ${fmtDia(nfVenda.saidaNF)})` : '') +
+    (ultImport.prazos ? bloco('Tabela de prazos', ultImport.prazos, null, '') : '');
 }
 async function consultar(ids, opcoes = {}) {
   if (consultando && consultaAuto && !opcoes.auto) {
@@ -2065,6 +2170,7 @@ function calcularDerivados(it) {
   // data de entrega: registros antigos sem ela, mas cuja última ocorrência é a própria entrega
   if (it.status === 'entregue' && !it.dataEntrega && it.ultData && classificar({ ocorrencia: it.ultOcorrencia || '', descricao: it.ultDescricao || '' }) === 'entregue') it.dataEntrega = it.ultData;
   it.dataEntregaVis = (it.status === 'entregue' || (STATUS_FINALIZACAO.has(it.status) && it.statusRastreio === 'entregue')) ? (it.dataEntrega || '') : '';
+  calcularPrazoNegociado(it);
   // atraso cliente: NF ainda em aberto depois da previsão ao cliente; devoluções ficam de fora
   it.atrasoCliente = 0;
   if (it.prevCliente && !STATUS_FINAL.has(it.status) && it.status !== 'devolucao' && !it.emDevolucao) {
@@ -2077,7 +2183,12 @@ function calcularDerivados(it) {
 }
 
 // datas do relatório de vendas, em formato curto (dd/mm)
-function celulaPrevisao(i) {
+function linhaPrazoNeg(i) {
+  if (!i.prazoNeg) return '';
+  return `<div class="text-[11px] ${i.atrasoTransp > 0 ? 'text-red-500' : 'text-slate-400'}" title="Prazo negociado (${esc(i.prazoTabela)}): ${i.prazoDias} dia(s) útil(eis) a partir do dia seguinte ao romaneio">Prazo negociado ${fmtDia(i.prazoNeg)}${i.atrasoTransp > 0 ? ` · +${i.atrasoTransp}d` : ''}</div>`;
+}
+function celulaPrevisao(i) { const h = celulaPrevisaoBase(i); return h || i.prazoNeg ? h + linhaPrazoNeg(i) : ''; }
+function celulaPrevisaoBase(i) {
   if (!i.prevPrincipal) return '';
   const cor = i.atraso > 0 ? 'text-red-600 font-semibold' : 'text-slate-600';
   const atraso = i.atraso > 0 ? `<div class="text-[11px] text-red-500">${i.status === 'entregue' ? 'entregue ' : ''}+${i.atraso}d atraso</div>` : '';
@@ -2248,6 +2359,7 @@ function render() {
     if (parado && !(i.diasParado != null && i.diasParado > parado)) return false;
     if (filtroAtr === 'todas' && !(i.atraso > 0)) return false;
     if (filtroAtr === 'cliente' && !(i.atrasoCliente > 0)) return false;
+    if (filtroAtr === 'transp' && !(i.atrasoTransp > 0)) return false;
     if (vinc) { const x = temXml(i), w = temIntegracao(i); if (vinc === 'ambos' ? !(x && w) : vinc === 'soxml' ? !(x && !w) : !(w && !x)) return false; }
     if (q && !norm([i.nf, i.pedido, i.cliente, i.cidadeDestino, i.ultOcorrencia, i.ultDescricao, i.ultLocal, i.ultPendencia, i.ultPendDescricao, nomeTransportadora(i), i.cnpjTransp, i.chave].join(' ')).includes(q)) return false;
     return true;
@@ -2455,7 +2567,7 @@ function abrirDetalhe(id, buscar = true) {
   const info = [
     ['Cliente', it.cliente], ['Destino', it.cidadeDestino], ['Pedido', it.pedido], 
     ['Transportadora', nomeTransportadora(it) + (it.cnpjTransp && !nomeTransportadora(it).includes(it.cnpjTransp) ? ' · CNPJ ' + it.cnpjTransp : '') + origemNomeTransp(it)], ['Agendamento', it.agendamento ? fmtData(it.agendamento) : ''], ['Emissão da NF', it.emissao ? fmtData(it.emissao) : 'sem XML'], ['Emissão do CT-e', fmtData(it.emissaoCte)], ['Valor NF', it.valor ? 'R$ ' + Number(it.valor).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : ''],
-    ['Remetente', it.cabecalho?.remetente], ['Previsão Cliente', it.prevCliente ? fmtDia(it.prevCliente) + (it.previsaoCliente ? '' : ' (XML)') + (it.atraso > 0 ? ` (${it.atraso}d de atraso)` : '') : ''], ['Prev. transportadora (rastreio)', it.prevISO ? fmtDia(it.prevISO) + (!it.prevCliente && it.atraso > 0 ? ` (${it.atraso}d de atraso)` : '') : ''], ['Data do pedido', fmtDia(it.dataPedido)], ['Saída da NF', fmtDia(it.saidaNF)], ['Entrada na expedição', fmtDia(it.entradaExpedicao)], ['Data do romaneio', fmtDia(it.dataRomaneio)], ['Nº do romaneio', it.nroRomaneio], ['Data de entrega', fmtDia(it.dataEntregaVis)], ['Recebedor', it.recebedor],
+    ['Remetente', it.cabecalho?.remetente], ['Previsão Cliente', it.prevCliente ? fmtDia(it.prevCliente) + (it.previsaoCliente ? '' : ' (XML)') + (it.atraso > 0 ? ` (${it.atraso}d de atraso)` : '') : ''], ['Prev. transportadora (rastreio)', it.prevISO ? fmtDia(it.prevISO) + (!it.prevCliente && it.atraso > 0 ? ` (${it.atraso}d de atraso)` : '') : ''], ['Data do pedido', fmtDia(it.dataPedido)], ['Saída da NF', fmtDia(it.saidaNF)], ['Entrada na expedição', fmtDia(it.entradaExpedicao)], ['Data do romaneio', fmtDia(it.dataRomaneio)], ['Nº do romaneio', it.nroRomaneio], ['Prazo negociado', it.prazoNeg ? `${fmtDia(it.prazoNeg)} (${it.prazoDias} dia(s) útil(eis) após o romaneio · tabela ${it.prazoTabela})` + (it.atrasoTransp > 0 ? ` — ${it.atrasoTransp}d de atraso` : '') : (it.dataRomaneio && !soDig(it.cep) ? 'sem CEP de destino (reimporte o XML)' : '')], ['CEP de destino', it.cep ? String(it.cep).replace(/^(\d{5})(\d{3})$/, '$1-$2') : ''], ['Data de entrega', fmtDia(it.dataEntregaVis)], ['Recebedor', it.recebedor],
     ['Última pendência', it.ultPendencia ? it.ultPendencia + ' — ' + fmtData(it.ultPendData) + (it.ultPendLocal ? ' · ' + it.ultPendLocal : '') : ''],
     ['Dias em trânsito', it.diasTotal != null ? it.diasTotal + ' dia(s)' : ''], ['Consultado em', fmtData(it.consultadoEm)], ['Fonte', it.fonte],
   ].filter(([, v]) => v);
@@ -2594,7 +2706,7 @@ document.getElementById('btnExportar').onclick = () => {
     'NF': i.nf, 'Pedido': i.pedido, 'Chave NF-e': i.chave, 'Cliente': i.cliente, 'Destino': i.cidadeDestino,
     'Status': (STATUS[i.status] || {}).label, 'Data de entrega': fmtSoData(i.dataEntregaVis), 'Última pendência': i.ultPendencia || '', 'Descrição pendência': i.ultPendDescricao || '', 'Data última pendência': fmtSoData(i.ultPendData), 'Local pendência': i.ultPendLocal || '', 'Qtd. pendências': i.qtdPendencias || 0, 'Última ocorrência': i.ultOcorrencia || i.mensagem || '', 'Descrição': i.ultDescricao || '',
     'Data última ocorrência': fmtSoData(i.ultData), 'Local': i.ultLocal, 'Dias parado': i.diasParado ?? '', 'Dias em trânsito': i.diasTotal ?? '',
-    'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtSoData(i.emissao), 'Emissão CT-e': fmtSoData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtSoData(i.prevCliente), 'Prev. transportadora': fmtSoData(i.prevISO), 'Dias de atraso': i.atraso || '', 'Atraso cliente (dias, em aberto)': i.atrasoCliente || '', 'Data do pedido': fmtSoData(i.dataPedido), 'Saída da NF': fmtSoData(i.saidaNF), 'Entrada na expedição': fmtSoData(i.entradaExpedicao), 'Data do romaneio': fmtSoData(i.dataRomaneio), 'Nº do romaneio': i.nroRomaneio || '', 'Agendamento': i.agendamento ? fmtSoData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtSoData(i.consultadoEm), 'Finalização': i.resolvido ? ((FINALIZACOES.find((f) => f.k === i.resolvido.tipo) || {}).label || i.resolvido.tipo) : '', 'Finalizado por': i.resolvido?.por || '', 'Finalizado em': i.resolvido ? fmtSoData(i.resolvido.em) : '', 'Obs. finalização': i.resolvido?.obs || '', 'Status do rastreio': i.resolvido && STATUS[i.statusRastreio] ? STATUS[i.statusRastreio].label : '',
+    'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtSoData(i.emissao), 'Emissão CT-e': fmtSoData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtSoData(i.prevCliente), 'Prev. transportadora': fmtSoData(i.prevISO), 'Dias de atraso': i.atraso || '', 'Atraso cliente (dias, em aberto)': i.atrasoCliente || '', 'Data do pedido': fmtSoData(i.dataPedido), 'Saída da NF': fmtSoData(i.saidaNF), 'Entrada na expedição': fmtSoData(i.entradaExpedicao), 'Data do romaneio': fmtSoData(i.dataRomaneio), 'Nº do romaneio': i.nroRomaneio || '', 'CEP destino': i.cep || '', 'Prazo negociado': fmtSoData(i.prazoNeg), 'Prazo (dias úteis)': i.prazoDias ?? '', 'Tabela de prazo': i.prazoTabela || '', 'Atraso transportadora (dias)': i.atrasoTransp || '', 'Agendamento': i.agendamento ? fmtSoData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtSoData(i.consultadoEm), 'Finalização': i.resolvido ? ((FINALIZACOES.find((f) => f.k === i.resolvido.tipo) || {}).label || i.resolvido.tipo) : '', 'Finalizado por': i.resolvido?.por || '', 'Finalizado em': i.resolvido ? fmtSoData(i.resolvido.em) : '', 'Obs. finalização': i.resolvido?.obs || '', 'Status do rastreio': i.resolvido && STATUS[i.statusRastreio] ? STATUS[i.statusRastreio].label : '',
   }));
   const ws = XLSX.utils.json_to_sheet(linhas);
   ws['!cols'] = Object.keys(linhas[0]).map((k) => ({ wch: Math.min(45, Math.max(10, k.length + 2, ...linhas.map((l) => String(l[k] ?? '').length))) }));
@@ -2612,7 +2724,7 @@ document.getElementById('btnTestarWorker').onclick = async () => {
 };
 
 let toastT;
-function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), 3500); }
+function toast(msg, ms = 3500) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), ms); }
 </script>
 </body>
 </html>
