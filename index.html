@@ -1848,7 +1848,7 @@ async function rodarAuto() {
   autoProxima = Date.now() + AUTO_INTERVALO;
   const agora = Date.now();
   // todas as NFs em aberto: só as entregues ficam de fora
-  const alvo = visiveis.filter((i) => !STATUS_FINAL.has(i.status) || (i.status === 'entregue' && !i.dataEntrega && (i.semDataEntrega || 0) < 2));
+  const alvo = visiveis.filter((i) => !STATUS_FINAL.has(i.status) || seguirRastreio(i) || (i.status === 'entregue' && !i.dataEntrega && (i.semDataEntrega || 0) < 2));
   if (!alvo.length) { chipAuto(`em dia · próxima ${horaCurta(autoProxima)}`); return; }
   if (!(await pegarTravaAuto())) { autoProxima = Date.now() + 5 * 60000; chipAuto(`outro computador está atualizando · tento de novo ${horaCurta(autoProxima)}`); return; }
   autoRodando = `atualizando ${alvo.length.toLocaleString('pt-BR')} NFs agora…`; chipAuto();
@@ -1904,7 +1904,7 @@ async function consultar(ids, opcoes = {}) {
   if (consultando) { if (!opcoes.auto) toast('Já existe uma consulta em andamento.'); return; }
   consultaAuto = !!opcoes.auto; cancelarConsulta = false;
   const alvoIds = new Set(ids);
-  const alvo = itens.filter((i) => alvoIds.has(i.id) && !i.resolvido);
+  const alvo = itens.filter((i) => alvoIds.has(i.id) && (!i.resolvido || seguirRastreio(i)));
   if (!alvo.length) { if (!opcoes.auto) toast('Nada para consultar.'); consultaAuto = false; return; }
   consultando = true; adiarGravacao = true;
   const prog = document.getElementById('progresso'); prog.classList.remove('hidden');
@@ -2041,7 +2041,8 @@ function dataDaEntrega(eventos) {
 function aplicarEventosWS(it, eventos) {
   anotarEmissaoCte(it, eventos); anotarPrevisaoTransp(it, eventos);
   for (const e of eventos.sort((a, b) => (a.dataISO || '').localeCompare(b.dataISO || ''))) {
-    const statusAntes = ['pendente', 'erro', 'sem_cte', 'nao_expedido', 'nao_localizado'].includes(it.status) ? '' : it.status;
+    const stAtual = STATUS_FINALIZACAO.has(it.status) ? (it.statusRastreio || '') : it.status; // finalizada: segue o status do rastreio por baixo
+    const statusAntes = ['pendente', 'erro', 'sem_cte', 'nao_expedido', 'nao_localizado'].includes(stAtual) ? '' : stAtual;
     if (!it.ultData || (e.dataISO || '') >= it.ultData) {
       it.ultOcorrencia = e.ocorrencia; it.ultDescricao = e.descricao; it.ultData = e.dataISO; it.ultLocal = '';
       const ctx = { dev: !!it.emDevolucao };
@@ -2527,6 +2528,9 @@ function motivoSacPainel(it, t) {
 }
 const ehDesistencia = (mot) => /^Desistência de compra/.test(mot || '');
 let autoFinMudou = false;
+// desistência de compra (finalizada pelo SAC): o rastreio continua sendo acompanhado até entregar ou devolver,
+// para avisar se a transportadora entregou mesmo assim
+const seguirRastreio = (i) => !!(i.resolvido && i.resolvido.tipo === 'desistencia_compra' && !['entregue', 'devolvido'].includes(i.statusRastreio));
 function derivarSac(it) {
   const ts = it.sacTickets || [];
   it.sacMotivos = ts.map((t) => motivoSacPainel(it, t));
@@ -2538,6 +2542,7 @@ function derivarSac(it) {
     it.resolvido = { tipo: 'desistencia_compra', auto: 1, por: 'SAC (automático)', em: new Date().toISOString(), dataFinal: ts[j].d || '', obs: `Ticket ${ts[j].n} — ${it.sacMotivos[j]}` };
     it.status = 'sac'; autoFinMudou = true;
   }
+  it.entregueAposDesist = !!(it.resolvido && it.resolvido.tipo === 'desistencia_compra' && (it.statusRastreio === 'entregue' || (it.dataEntrega && it.resolvido.dataFinal && it.dataEntrega.slice(0, 10) > it.resolvido.dataFinal)));
 }
 function celulaSac(i) {
   const ts = i.sacTickets || []; if (!ts.length) return '';
@@ -2550,7 +2555,8 @@ function atualizarOpcoesSac() {
   const cont = new Map(); let com = 0;
   for (const i of visiveis) { const ms = new Set(i.sacMotivos || []); if (ms.size) com++; for (const m of ms) cont.set(m, (cont.get(m) || 0) + 1); }
   const ops = [...cont.entries()].map(([k, q]) => [k, k, q]).sort((a, b) => b[2] - a[2] || a[1].localeCompare(b[1], 'pt-BR'));
-  filtroSacM.opcoes([['__qualquer', '(qualquer ticket SAC)', com], ...ops, ['__sem', '(sem ticket SAC)', visiveis.length - com]]);
+  const apos = visiveis.filter((i) => i.entregueAposDesist).length;
+  filtroSacM.opcoes([['__qualquer', '(qualquer ticket SAC)', com], ['__aposdesist', '⚠ Entregue após desistência', apos], ...ops, ['__sem', '(sem ticket SAC)', visiveis.length - com]]);
 }
 function atualizarOpcoesPend() {
   const cont = new Map(); let sem = 0;
@@ -2599,7 +2605,7 @@ function render() {
     if (per.de || per.ate) { const dRef = dataReferencia(i); if (dRef && per.de && dRef < per.de) return false; if (dRef && per.ate && dRef > per.ate) return false; }
     if (transp.size && !transp.has(grupoTransp(i))) return false;
     if (pend.size) { const t = tipoPendencia(i.ultPendencia); if (!(pend.has(t) || (t && pend.has('__qualquer')) || (!t && pend.has('__sem')))) return false; }
-    if (motSac.size) { const ms = i.sacMotivos || []; if (!(ms.some((m) => motSac.has(m)) || (ms.length && motSac.has('__qualquer')) || (!ms.length && motSac.has('__sem')))) return false; }
+    if (motSac.size) { const ms = i.sacMotivos || []; if (!(ms.some((m) => motSac.has(m)) || (ms.length && motSac.has('__qualquer')) || (!ms.length && motSac.has('__sem')) || (i.entregueAposDesist && motSac.has('__aposdesist')))) return false; }
     if (parado && !(i.diasParado != null && i.diasParado > parado)) return false;
     if (comAtraso) {
       if (filtroAtr === 'todas' && !(i.atraso > 0)) return false;
@@ -2712,7 +2718,7 @@ function render() {
       <td class="px-2 py-2">${celulaEmissao(i)}</td>
       <td class="px-2 py-2">${celulaDatasVenda(i)}</td>
       <td class="px-2 py-2"><div class="truncate" title="${esc(i.cliente)}">${esc(i.cliente)}</div><div class="text-[11px] text-slate-400 truncate">${esc(i.cidadeDestino)}</div></td>
-      <td class="px-2 py-2">${badge(i.status)}${nomeTransportadora(i) ? `<div class="text-[11px] text-slate-400 truncate mt-1" title="${esc(nomeTransportadora(i))}">${esc(nomeTransportadora(i))}</div>` : ''}</td>
+      <td class="px-2 py-2">${badge(i.status)}${i.entregueAposDesist ? `<div class="mt-1"><span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[11px] font-medium" title="O cliente desistiu em ${fmtDia(i.resolvido.dataFinal)} (SAC), mas a transportadora registrou entrega${i.dataEntrega ? ' em ' + fmtDia(i.dataEntrega) : ''}. Validar.">⚠ Entregue após desistência</span></div>` : ''}${nomeTransportadora(i) ? `<div class="text-[11px] text-slate-400 truncate mt-1" title="${esc(nomeTransportadora(i))}">${esc(nomeTransportadora(i))}</div>` : ''}</td>
       <td class="px-2 py-2">${i.ultPendencia ? `<div class="line-clamp-2 leading-snug ${pendAtual ? 'text-amber-700 font-medium' : 'text-slate-500'}" title="${esc(i.ultPendencia + (i.ultPendDescricao ? ' — ' + i.ultPendDescricao : ''))}">${esc(i.ultPendencia)}</div><div class="text-[11px] text-slate-400 truncate">${fmtData(i.ultPendData)}${i.qtdPendencias > 1 ? ' · ' + i.qtdPendencias + 'x' : ''}</div>` : '<span class="text-slate-300">—</span>'}</td>
       <td class="px-2 py-2"><div class="line-clamp-2 leading-snug" title="${esc((i.ultOcorrencia || i.mensagem || '') + (i.ultDescricao ? ' — ' + i.ultDescricao : ''))}">${esc(i.ultOcorrencia || i.mensagem || '')}</div><div class="text-[11px] text-slate-400 truncate" title="${esc(i.ultLocal)}">${fmtData(i.ultData)}${i.ultLocal ? ' · ' + esc(i.ultLocal) : ''}</div></td>
       <td class="px-2 py-2">${celulaSac(i)}</td>
@@ -2871,7 +2877,7 @@ function desenharFinalizar(it) {
     const r = it.resolvido, op = FINALIZACOES.find((f) => f.k === r.tipo);
     el.innerHTML = `<div class="rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm">
       <div class="font-medium text-teal-800">✔ ${esc(op ? op.label : r.tipo)}</div>
-      <div class="text-xs text-teal-700 mt-0.5">por ${esc(r.por || '')} em ${fmtData(r.em)}${r.dataFinal ? ` · data de finalização: <b>${fmtDia(r.dataFinal)}</b>` : ''}${it.statusRastreio && STATUS[it.statusRastreio] ? ` · status do rastreio: ${STATUS[it.statusRastreio].label}` : ''}</div>
+      <div class="text-xs text-teal-700 mt-0.5">por ${esc(r.por || '')} em ${fmtData(r.em)}${r.dataFinal ? ` · data de finalização: <b>${fmtDia(r.dataFinal)}</b>` : ''}${it.entregueAposDesist ? `<div class="mt-1 text-amber-800 font-medium">⚠ A transportadora registrou entrega${it.dataEntrega ? ' em ' + fmtDia(it.dataEntrega) : ''}, depois da desistência. Validar.</div>` : ''}${it.statusRastreio && STATUS[it.statusRastreio] ? ` · status do rastreio: ${STATUS[it.statusRastreio].label}` : ''}</div>
       ${r.obs ? `<div class="text-xs text-slate-600 mt-1">${esc(r.obs)}</div>` : ''}
       <button id="btnReabrir" class="mt-2 text-xs text-slate-600 hover:text-slate-900 underline">Reabrir (voltar para o status do rastreio)</button></div>`;
     document.getElementById('btnReabrir').onclick = () => reabrirNF(it.id);
@@ -2978,7 +2984,7 @@ document.getElementById('btnExportar').onclick = () => {
     'NF': i.nf, 'Pedido': i.pedido, 'Chave NF-e': i.chave, 'Cliente': i.cliente, 'Destino': i.cidadeDestino,
     'Status': (STATUS[i.status] || {}).label, 'Data de entrega': fmtSoData(i.dataEntregaVis), 'Última pendência': i.ultPendencia || '', 'Descrição pendência': i.ultPendDescricao || '', 'Data última pendência': fmtSoData(i.ultPendData), 'Local pendência': i.ultPendLocal || '', 'Qtd. pendências': i.qtdPendencias || 0, 'Última ocorrência': i.ultOcorrencia || i.mensagem || '', 'Descrição': i.ultDescricao || '',
     'Data última ocorrência': fmtSoData(i.ultData), 'Local': i.ultLocal, 'Dias parado': i.diasParado ?? '', 'Dias em trânsito': i.diasTotal ?? '',
-    'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtSoData(i.emissao), 'Emissão CT-e': fmtSoData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtSoData(i.prevCliente), 'Prev. transportadora': fmtSoData(i.prevISO), 'Dias de atraso': i.atraso || '', 'Atraso cliente (dias, em aberto)': i.atrasoCliente || '', 'Data do pedido': fmtSoData(i.dataPedido), 'Saída da NF': fmtSoData(i.saidaNF), 'Entrada na expedição': fmtSoData(i.entradaExpedicao), 'Data do romaneio': fmtSoData(i.dataRomaneio), 'Nº do romaneio': i.nroRomaneio || '', 'CEP destino': i.cep || '', 'Prazo transportadora': fmtSoData(i.prazoNeg), 'Origem do prazo': i.prazoOrigem === 'ssw' ? 'Previsão SSW (' + i.prazoMotivo + ')' : i.prazoOrigem === 'tabela' ? 'Tabela negociada' : '', 'Prazo (dias úteis)': i.prazoDias ?? '', 'Tabela de prazo': i.prazoTabela || '', 'Atraso transportadora (dias)': i.atrasoTransp || '', 'Atraso pelo prazo SSW (dias)': i.atrasoSSW || '', '1ª tentativa de entrega': fmtSoData(i.tentativaEm), 'Tentativa no prazo': i.tentNoPrazo || i.tentNoPrazoSSW ? 'Sim' : '', 'Tickets SAC': (i.sacTickets || []).map((t) => t.n).join(', '), 'Motivo SAC (último)': (i.sacMotivos || []).slice(-1)[0] || '', 'Motivos SAC (todos)': [...new Set(i.sacMotivos || [])].join(' | '), 'Data ticket SAC (último)': fmtSoData((i.sacTickets || []).slice(-1)[0]?.d), 'Agendamento': i.agendamento ? fmtSoData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtSoData(i.consultadoEm), 'Finalização': i.resolvido ? ((FINALIZACOES.find((f) => f.k === i.resolvido.tipo) || {}).label || i.resolvido.tipo) : '', 'Finalizado por': i.resolvido?.por || '', 'Finalizado em': i.resolvido ? fmtSoData(i.resolvido.em) : '', 'Data de finalização': i.resolvido?.dataFinal ? fmtSoData(i.resolvido.dataFinal) : '', 'Obs. finalização': i.resolvido?.obs || '', 'Status do rastreio': i.resolvido && STATUS[i.statusRastreio] ? STATUS[i.statusRastreio].label : '',
+    'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtSoData(i.emissao), 'Emissão CT-e': fmtSoData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtSoData(i.prevCliente), 'Prev. transportadora': fmtSoData(i.prevISO), 'Dias de atraso': i.atraso || '', 'Atraso cliente (dias, em aberto)': i.atrasoCliente || '', 'Data do pedido': fmtSoData(i.dataPedido), 'Saída da NF': fmtSoData(i.saidaNF), 'Entrada na expedição': fmtSoData(i.entradaExpedicao), 'Data do romaneio': fmtSoData(i.dataRomaneio), 'Nº do romaneio': i.nroRomaneio || '', 'CEP destino': i.cep || '', 'Prazo transportadora': fmtSoData(i.prazoNeg), 'Origem do prazo': i.prazoOrigem === 'ssw' ? 'Previsão SSW (' + i.prazoMotivo + ')' : i.prazoOrigem === 'tabela' ? 'Tabela negociada' : '', 'Prazo (dias úteis)': i.prazoDias ?? '', 'Tabela de prazo': i.prazoTabela || '', 'Atraso transportadora (dias)': i.atrasoTransp || '', 'Atraso pelo prazo SSW (dias)': i.atrasoSSW || '', '1ª tentativa de entrega': fmtSoData(i.tentativaEm), 'Tentativa no prazo': i.tentNoPrazo || i.tentNoPrazoSSW ? 'Sim' : '', 'Tickets SAC': (i.sacTickets || []).map((t) => t.n).join(', '), 'Motivo SAC (último)': (i.sacMotivos || []).slice(-1)[0] || '', 'Motivos SAC (todos)': [...new Set(i.sacMotivos || [])].join(' | '), 'Data ticket SAC (último)': fmtSoData((i.sacTickets || []).slice(-1)[0]?.d), 'Agendamento': i.agendamento ? fmtSoData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtSoData(i.consultadoEm), 'Finalização': i.resolvido ? ((FINALIZACOES.find((f) => f.k === i.resolvido.tipo) || {}).label || i.resolvido.tipo) : '', 'Finalizado por': i.resolvido?.por || '', 'Finalizado em': i.resolvido ? fmtSoData(i.resolvido.em) : '', 'Data de finalização': i.resolvido?.dataFinal ? fmtSoData(i.resolvido.dataFinal) : '', 'Entregue após desistência': i.entregueAposDesist ? 'Sim' : '', 'Obs. finalização': i.resolvido?.obs || '', 'Status do rastreio': i.resolvido && STATUS[i.statusRastreio] ? STATUS[i.statusRastreio].label : '',
   }));
   const ws = XLSX.utils.json_to_sheet(linhas);
   ws['!cols'] = Object.keys(linhas[0]).map((k) => ({ wch: Math.min(45, Math.max(10, k.length + 2, ...linhas.map((l) => String(l[k] ?? '').length))) }));
