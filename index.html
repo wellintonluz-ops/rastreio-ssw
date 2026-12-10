@@ -90,6 +90,10 @@
         🚚 Importar Prazo Transportadora
         <input type="file" id="inputPrazos" accept=".xlsx,.xls,.csv" class="hidden">
       </label>
+      <label class="px-4 py-2 rounded-lg border border-slate-300 hover:bg-slate-50 cursor-pointer font-medium" title="Planilha de tickets do SAC (colunas Número, NF de compra, Data Solicitação, Assunto, Motivos…). Todas as colunas ficam salvas; o ticket é ligado à NF pela coluna NF de compra.">
+        🎧 Importar ocorrências SAC
+        <input type="file" id="inputSac" accept=".xlsx,.xls,.csv" class="hidden">
+      </label>
       <div id="infoImport" class="order-last w-full text-xs text-slate-500 flex flex-wrap gap-x-5 gap-y-1 pt-1"></div>
       <div class="w-px h-8 bg-slate-200 mx-1"></div>
       <button id="btnAtualizarPend" class="px-4 py-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 font-medium">⟳ Atualizar não entregues</button>
@@ -455,7 +459,7 @@ const LS_PERIODO = 'rastreioSSW.v2.periodo';
 const LS_PERIODO2 = 'rastreioSSW.v2.periodoEmissao'; // { p: preset, de, ate }
 let mesesPeriodo = (() => { try { const v = localStorage.getItem(LS_PERIODO); return v === null ? 3 : Number(v); } catch { return 3; } })(); // 0 = tudo
 const IMPORTAR_A_PARTIR_DE = '2026-11-01'; // importação aceita só NFs emitidas a partir desta data
-const CAMPOS_SALVOS = ['tentativaEm', 'tentativaOc', 'cep', 'transpExp', 'vendaV', 'nroRomaneio', 'dataEntrega', 'semDataEntrega', 'resolvido', 'statusRastreio', 'transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
+const CAMPOS_SALVOS = ['sacTickets', 'tentativaEm', 'tentativaOc', 'cep', 'transpExp', 'vendaV', 'nroRomaneio', 'dataEntrega', 'semDataEntrega', 'resolvido', 'statusRastreio', 'transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
   'origem', 'adicionadoEm', 'adicionadoPor', 'status', 'mensagem', 'erroApi', 'ultOcorrencia', 'ultDescricao', 'ultData', 'ultLocal',
   'ultPendencia', 'ultPendDescricao', 'ultPendData', 'ultPendLocal', 'qtdPendencias', 'recebedor', 'agendamento', 'linkComprovante',
   'primData', 'consultadoEm', 'fonte', 'qtdWS', 'cnpjTransp'];
@@ -1267,6 +1271,7 @@ async function relatorioImportacao(msg, r, arquivos, lidas) {
   const ref = await registrarImportacao(arquivos, lidas, r);
   ultimoRelatorio.raizes = await raizesIntegradas();
   cruzarVendasPendentes((r.detalhe || []).map((d) => itensPorId.get(d.id)).filter(Boolean));
+  cruzarSacPendentes((r.detalhe || []).map((d) => itensPorId.get(d.id)).filter(Boolean)).catch((e) => console.warn('[SAC]', e));
   renderRelatorio();
   // 2º consulta o rastreio público das que não vieram pela integração (pula as consultadas há menos de 2h)
   const limite = Date.now() - 2 * 3600000;
@@ -1601,6 +1606,90 @@ async function importarPrazos(arquivo) {
     toast(`Prazos importados: ${porTransp.size} transportadora(s). ${comPrazo.toLocaleString('pt-BR')} NFs com prazo da tabela, ${peloSSW.toLocaleString('pt-BR')} pela previsão do SSW` + (semCep ? ` · ${semCep.toLocaleString('pt-BR')} com romaneio mas sem CEP (reimporte o XML)` : '') + '.', 9000);
   } catch (e) { console.error(e); toast('Erro ao importar a tabela de prazos: ' + e.message); }
 }
+/* --- Ocorrências do SAC (tickets) ---
+   Firebase: rastreio_sac/s-{faixa de 200 NFs}  nfs.{nf} = JSON [{ todas as colunas da linha }]
+   Na NF do painel fica um resumo: sacTickets = [{ n: número, d: data, m: motivo, a: assunto }] */
+const COL_SAC = 'rastreio_sac';
+const faixaSac = (nf) => 's-' + Math.floor(Number(nf) / VENDAS_FAIXA);
+function dataIsoCelula(v) {
+  if (v && typeof v.getTime === 'function' && !isNaN(v.getTime())) return new Date(v.getTime() - v.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  if (typeof v === 'number' && v > 20000 && v < 80000) { const d = new Date(Math.round((v - 25569) * 86400000)); return d.toISOString().slice(0, 10); }
+  const m = String(v || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  const m2 = String(v || '').match(/^(\d{4}-\d{2}-\d{2})/); return m2 ? m2[1] : '';
+}
+async function importarSac(arquivo) {
+  if (!arquivo) return;
+  if (!usuario) return toast('Faça login primeiro.');
+  toast('Lendo a planilha do SAC…');
+  try {
+    const wb = XLSX.read(await arquivo.arrayBuffer(), { type: 'array', cellDates: true });
+    const porNF = new Map(); let lidas = 0, semNF = 0;
+    for (const nomeAba of wb.SheetNames) {
+      const linhas = XLSX.utils.sheet_to_json(wb.Sheets[nomeAba], { header: 1, blankrows: false, defval: '' });
+      const ih = linhas.findIndex((l) => l.some((c) => /^(nfdecompra|nf|notafiscal|nfe)$/.test(norm(c))) && l.some((c) => /^(numero|ticket|protocolo)$/.test(norm(c))));
+      if (ih < 0) continue;
+      const cab = linhas[ih].map((c) => String(c).replace(/^\*/, '').trim());
+      const cabN = cab.map(norm), col = (...ns) => cabN.findIndex((c) => ns.includes(c));
+      const cNF = col('nfdecompra', 'nf', 'notafiscal', 'nfe'), cNum = col('numero', 'ticket', 'protocolo');
+      const cData = col('datasolicitacao', 'data', 'abertura', 'dataabertura'), cAss = col('assunto'), cMot = col('motivos', 'motivo');
+      for (const l of linhas.slice(ih + 1)) {
+        const num = String(l[cNum] ?? '').trim(); if (!num) continue;
+        lidas++;
+        const nf = nfNum(l[cNF]); if (!nf) { semNF++; continue; }
+        const reg = {}; cab.forEach((h, j) => { if (!h) return; let v = l[j]; if (v && typeof v.getTime === 'function') v = dataIsoCelula(v); if (v !== '' && v != null) reg[h] = typeof v === 'string' ? v.replace(/\u00a0/g, ' ').trim() : v; });
+        reg._num = num; reg._data = cData >= 0 ? dataIsoCelula(l[cData]) : ''; reg._motivo = cMot >= 0 ? String(l[cMot] || '').trim() : ''; reg._assunto = cAss >= 0 ? String(l[cAss] || '').replace(/\u00a0/g, ' ').trim() : '';
+        if (!porNF.has(nf)) porNF.set(nf, new Map());
+        porNF.get(nf).set(num, reg);
+      }
+    }
+    if (!porNF.size) return toast('Não encontrei as colunas "Número" e "NF de compra" na planilha.');
+    const nfsPainel = new Map(); for (const i of itens) { const n = nfNum(i.nf); if (n) nfsPainel.set(n, i); }
+    const noPainel = [...porNF.keys()].filter((n) => nfsPainel.has(n)).length;
+    const tickets = [...porNF.values()].reduce((a, m) => a + m.size, 0);
+    if (!confirm(`Importar ${tickets.toLocaleString('pt-BR')} ticket(s) do SAC de ${porNF.size.toLocaleString('pt-BR')} NF(s)?\n\n${noPainel.toLocaleString('pt-BR')} NF(s) estão no painel; as outras ficam salvas para quando a NF entrar.${semNF ? `\n${semNF} linha(s) sem NF ficam de fora.` : ''}\n\nTickets já importados (mesmo número) são atualizados.`)) return;
+    // grava por faixa, juntando com o que já existe
+    const faixas = new Map(); for (const nf of porNF.keys()) { const f = faixaSac(nf); if (!faixas.has(f)) faixas.set(f, []); faixas.get(f).push(nf); }
+    let feitas = 0;
+    for (const [f, nfs] of faixas) {
+      const ref = db.collection(COL_SAC).doc(f), snap = await ref.get(), atual = (snap.exists && snap.data().nfs) || {};
+      const upd = {};
+      for (const nf of nfs) {
+        let antes = []; try { antes = JSON.parse(atual[nf] || '[]'); } catch { antes = []; }
+        const m = new Map(antes.map((t) => [String(t._num), t])); for (const [num, reg] of porNF.get(nf)) m.set(num, reg);
+        upd[nf] = JSON.stringify([...m.values()].sort((a, b) => String(a._data).localeCompare(String(b._data))));
+        porNF.set(nf, m);
+      }
+      await ref.set({ nfs: upd, em: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      if (++feitas % 20 === 0) toast(`Gravando tickets do SAC… ${feitas}/${faixas.size}`);
+    }
+    // resumo nas NFs do painel
+    let atualizadas = 0;
+    for (const [nf, m] of porNF) {
+      const it = nfsPainel.get(nf); if (!it) continue;
+      const res = [...m.values()].map((t) => ({ n: String(t._num), d: t._data || '', m: t._motivo || '', a: String(t._assunto || '').slice(0, 160) })).sort((a, b) => a.d.localeCompare(b.d));
+      if (JSON.stringify(res) !== JSON.stringify(it.sacTickets || [])) { it.sacTickets = res; atualizadas++; }
+    }
+    try { await db.collection(COL_IMPORT).add({ tipo: 'sac', em: firebase.firestore.FieldValue.serverTimestamp(), por: usuario.email, arquivos: [arquivo.name], linhas: lidas, tickets, nfs: porNF.size, cruzadasComPainel: noPainel }); } catch (e) { console.warn(e); }
+    render(); if (atualizadas) salvar();
+    toast(`SAC: ${tickets.toLocaleString('pt-BR')} ticket(s) de ${porNF.size.toLocaleString('pt-BR')} NF(s) salvos · ${noPainel.toLocaleString('pt-BR')} NF(s) no painel (${atualizadas.toLocaleString('pt-BR')} atualizada(s)).`, 9000);
+  } catch (e) { console.error(e); toast('Erro ao importar a planilha do SAC: ' + e.message); }
+}
+// NFs que entram depois no painel: busca os tickets já salvos (uma leitura por faixa)
+async function cruzarSacPendentes(lista) {
+  const alvo = (lista || itens).filter((it) => nfNum(it.nf) && !it.sacVer);
+  if (!alvo.length) return;
+  const porFaixa = new Map(); for (const it of alvo) { const f = faixaSac(nfNum(it.nf)); if (!porFaixa.has(f)) porFaixa.set(f, []); porFaixa.get(f).push(it); }
+  let mudou = 0;
+  for (const [f, its] of porFaixa) {
+    let nfs = {}; try { const sn = await db.collection(COL_SAC).doc(f).get(); nfs = (sn.exists && sn.data().nfs) || {}; } catch (e) { console.warn('[SAC]', e); return; }
+    for (const it of its) {
+      it.sacVer = 1;
+      const txt = nfs[nfNum(it.nf)]; if (!txt) continue;
+      try { const res = JSON.parse(txt).map((t) => ({ n: String(t._num), d: t._data || '', m: t._motivo || '', a: String(t._assunto || '').slice(0, 160) })); if (JSON.stringify(res) !== JSON.stringify(it.sacTickets || [])) { it.sacTickets = res; mudou++; } } catch { /* ignora */ }
+    }
+  }
+  if (mudou) { render(); salvar(); }
+}
 async function importarVendas(arquivo) {
   if (!arquivo) return;
   if (!baseCarregada) { toast('Aguarde a base terminar de carregar para importar.'); return; }
@@ -1709,6 +1798,7 @@ async function importarArquivos(arquivos) {
 document.getElementById('inputArquivo').onchange = (ev) => { const fs = [...ev.target.files]; ev.target.value = ''; importarArquivos(fs); };
 document.getElementById('inputVendas').onchange = (ev) => { const f = ev.target.files[0]; ev.target.value = ''; importarVendas(f); };
 document.getElementById('inputPrazos').onchange = (ev) => { const f = ev.target.files[0]; ev.target.value = ''; importarPrazos(f); };
+document.getElementById('inputSac').onchange = (ev) => { const f = ev.target.files[0]; ev.target.value = ''; importarSac(f); };
 // arrastar e soltar arquivos em qualquer lugar da página
 document.addEventListener('dragover', (e) => { if (usuario) { e.preventDefault(); document.body.classList.add('ring-4', 'ring-blue-400', 'ring-inset'); } });
 document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('ring-4', 'ring-blue-400', 'ring-inset'); });
@@ -1777,6 +1867,7 @@ function iniciarAuto() {
       xml: docs.find((x) => !x.tipo && !(x.arquivos || []).includes('(digitado)')),
       vendas: docs.find((x) => x.tipo === 'vendas'),
       prazos: docs.find((x) => x.tipo === 'prazos'),
+      sac: docs.find((x) => x.tipo === 'sac'),
     };
     mostrarInfoImport();
   }, (e) => console.warn('[Importações]', e)); } catch (e) { console.warn('[Importações]', e); }
@@ -1795,7 +1886,8 @@ function mostrarInfoImport() {
   const bloco = (rot, x, nf, txtNf) => `<span title="${x ? esc((x.arquivos || []).join(', ')) : ''}"><b class="text-slate-600">${rot}:</b> ${x ? `importado em <b class="text-slate-700">${quando(x)}</b> por ${esc(quem(x))}` : 'nenhuma importação registrada'}${nf ? ` · NF mais recente: <b class="text-slate-700">${esc(String(nf.nf))}</b> ${txtNf}` : ''}</span>`;
   el.innerHTML = bloco('Último XML', ultImport.xml, nfXml, nfXml ? `(emitida em ${fmtData(nfXml.emissao)})` : '') +
     bloco('Último relatório de vendas', ultImport.vendas, nfVenda, nfVenda ? `(saída em ${fmtDia(nfVenda.saidaNF)})` : '') +
-    (ultImport.prazos ? bloco('Tabela de prazos', ultImport.prazos, null, '') : '');
+    (ultImport.prazos ? bloco('Tabela de prazos', ultImport.prazos, null, '') : '') +
+    (ultImport.sac ? bloco('Ocorrências SAC', ultImport.sac, null, '') : '');
 }
 async function consultar(ids, opcoes = {}) {
   if (consultando && consultaAuto && !opcoes.auto) {
@@ -2695,6 +2787,7 @@ function abrirDetalhe(id, buscar = true) {
     ['Dias em trânsito', it.diasTotal != null ? it.diasTotal + ' dia(s)' : ''], ['Consultado em', fmtData(it.consultadoEm)], ['Fonte', it.fonte],
   ].filter(([, v]) => v);
   document.getElementById('detInfo').innerHTML = info.map(([k, v]) => `<div><div class="text-xs text-slate-500">${k}${k === 'Transportadora' && it.cnpjTransp ? ` <button class="text-blue-600 hover:underline ml-1" onclick="renomearTransportadora('${esc(it.cnpjTransp)}')" title="Mudar o nome desta transportadora (vale para todas as NFs dela)">✎ renomear</button>` : ''}</div><div class="font-medium break-words ${k === 'Última pendência' ? 'text-amber-700' : ''}">${esc(v)}</div></div>`).join('')
+    + ((it.sacTickets || []).length ? `<div class="col-span-2"><div class="text-xs text-slate-500 mb-1">Ocorrências SAC (${it.sacTickets.length})</div>${it.sacTickets.slice().reverse().map((t) => `<div class="rounded-lg border border-fuchsia-100 bg-fuchsia-50/50 px-2 py-1.5 mb-1"><div class="text-xs"><b>Ticket ${esc(t.n)}</b>${t.d ? ' · ' + fmtDia(t.d) : ''}${t.m ? ' · <span class="text-fuchsia-700">' + esc(t.m) + '</span>' : ''}</div>${t.a ? `<div class="text-[11px] text-slate-500">${esc(t.a)}</div>` : ''}</div>`).join('')}</div>` : '')
     + (it.chave ? `<div class="col-span-2"><div class="text-xs text-slate-500">Chave NF-e</div><div class="font-mono text-xs break-all">${esc(it.chave)}</div></div>` : '');
   const evs = (it._historicoCompleto || (it.eventos || []).length ? (it.eventos || []) : []).slice().reverse();
   if (buscar && !it._historicoCompleto && !evs.length) { document.getElementById('overlayDet').classList.remove('hidden'); document.getElementById('drawer').classList.remove('translate-x-full'); return; }
@@ -2829,7 +2922,7 @@ document.getElementById('btnExportar').onclick = () => {
     'NF': i.nf, 'Pedido': i.pedido, 'Chave NF-e': i.chave, 'Cliente': i.cliente, 'Destino': i.cidadeDestino,
     'Status': (STATUS[i.status] || {}).label, 'Data de entrega': fmtSoData(i.dataEntregaVis), 'Última pendência': i.ultPendencia || '', 'Descrição pendência': i.ultPendDescricao || '', 'Data última pendência': fmtSoData(i.ultPendData), 'Local pendência': i.ultPendLocal || '', 'Qtd. pendências': i.qtdPendencias || 0, 'Última ocorrência': i.ultOcorrencia || i.mensagem || '', 'Descrição': i.ultDescricao || '',
     'Data última ocorrência': fmtSoData(i.ultData), 'Local': i.ultLocal, 'Dias parado': i.diasParado ?? '', 'Dias em trânsito': i.diasTotal ?? '',
-    'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtSoData(i.emissao), 'Emissão CT-e': fmtSoData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtSoData(i.prevCliente), 'Prev. transportadora': fmtSoData(i.prevISO), 'Dias de atraso': i.atraso || '', 'Atraso cliente (dias, em aberto)': i.atrasoCliente || '', 'Data do pedido': fmtSoData(i.dataPedido), 'Saída da NF': fmtSoData(i.saidaNF), 'Entrada na expedição': fmtSoData(i.entradaExpedicao), 'Data do romaneio': fmtSoData(i.dataRomaneio), 'Nº do romaneio': i.nroRomaneio || '', 'CEP destino': i.cep || '', 'Prazo transportadora': fmtSoData(i.prazoNeg), 'Origem do prazo': i.prazoOrigem === 'ssw' ? 'Previsão SSW (' + i.prazoMotivo + ')' : i.prazoOrigem === 'tabela' ? 'Tabela negociada' : '', 'Prazo (dias úteis)': i.prazoDias ?? '', 'Tabela de prazo': i.prazoTabela || '', 'Atraso transportadora (dias)': i.atrasoTransp || '', 'Atraso pelo prazo SSW (dias)': i.atrasoSSW || '', '1ª tentativa de entrega': fmtSoData(i.tentativaEm), 'Tentativa no prazo': i.tentNoPrazo || i.tentNoPrazoSSW ? 'Sim' : '', 'Agendamento': i.agendamento ? fmtSoData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtSoData(i.consultadoEm), 'Finalização': i.resolvido ? ((FINALIZACOES.find((f) => f.k === i.resolvido.tipo) || {}).label || i.resolvido.tipo) : '', 'Finalizado por': i.resolvido?.por || '', 'Finalizado em': i.resolvido ? fmtSoData(i.resolvido.em) : '', 'Obs. finalização': i.resolvido?.obs || '', 'Status do rastreio': i.resolvido && STATUS[i.statusRastreio] ? STATUS[i.statusRastreio].label : '',
+    'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtSoData(i.emissao), 'Emissão CT-e': fmtSoData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtSoData(i.prevCliente), 'Prev. transportadora': fmtSoData(i.prevISO), 'Dias de atraso': i.atraso || '', 'Atraso cliente (dias, em aberto)': i.atrasoCliente || '', 'Data do pedido': fmtSoData(i.dataPedido), 'Saída da NF': fmtSoData(i.saidaNF), 'Entrada na expedição': fmtSoData(i.entradaExpedicao), 'Data do romaneio': fmtSoData(i.dataRomaneio), 'Nº do romaneio': i.nroRomaneio || '', 'CEP destino': i.cep || '', 'Prazo transportadora': fmtSoData(i.prazoNeg), 'Origem do prazo': i.prazoOrigem === 'ssw' ? 'Previsão SSW (' + i.prazoMotivo + ')' : i.prazoOrigem === 'tabela' ? 'Tabela negociada' : '', 'Prazo (dias úteis)': i.prazoDias ?? '', 'Tabela de prazo': i.prazoTabela || '', 'Atraso transportadora (dias)': i.atrasoTransp || '', 'Atraso pelo prazo SSW (dias)': i.atrasoSSW || '', '1ª tentativa de entrega': fmtSoData(i.tentativaEm), 'Tentativa no prazo': i.tentNoPrazo || i.tentNoPrazoSSW ? 'Sim' : '', 'Tickets SAC': (i.sacTickets || []).map((t) => t.n).join(', '), 'Motivo SAC (último)': (i.sacTickets || []).slice(-1)[0]?.m || '', 'Data ticket SAC (último)': fmtSoData((i.sacTickets || []).slice(-1)[0]?.d), 'Agendamento': i.agendamento ? fmtSoData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtSoData(i.consultadoEm), 'Finalização': i.resolvido ? ((FINALIZACOES.find((f) => f.k === i.resolvido.tipo) || {}).label || i.resolvido.tipo) : '', 'Finalizado por': i.resolvido?.por || '', 'Finalizado em': i.resolvido ? fmtSoData(i.resolvido.em) : '', 'Obs. finalização': i.resolvido?.obs || '', 'Status do rastreio': i.resolvido && STATUS[i.statusRastreio] ? STATUS[i.statusRastreio].label : '',
   }));
   const ws = XLSX.utils.json_to_sheet(linhas);
   ws['!cols'] = Object.keys(linhas[0]).map((k) => ({ wch: Math.min(45, Math.max(10, k.length + 2, ...linhas.map((l) => String(l[k] ?? '').length))) }));
