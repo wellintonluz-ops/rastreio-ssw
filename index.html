@@ -2552,6 +2552,8 @@ function regraTicket(it, t) {
   const ent = it.dataEntregaVis ? it.dataEntregaVis.slice(0, 10) : '';
   const recebeu = !!(ent && (!t.d || ent <= t.d));
   const parcial = /parcial/i.test((t.a || '') + ' ' + m);
+  // defeito de fabricação: o cliente só constata depois de receber -> sempre entrega divergente, mesmo sem a entrega registrada no rastreio
+  if (cat === 'defeito') return { divergencia: DIVERGENCIA.defeito };
   if (recebeu) return DIVERGENCIA[cat] ? { divergencia: DIVERGENCIA[cat] } : {};
   if (cat === 'arrependimento') return { fin: 'desistencia_compra', data: 'ticket' };
   if (cat === 'sinistro') return { fin: 'sac_sinistro', data: 'aposPrazo' };
