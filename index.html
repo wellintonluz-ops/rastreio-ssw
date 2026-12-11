@@ -2279,13 +2279,18 @@ function ehPendencia(ev) {
   return ['ocorrencia', 'devolucao'].includes(c) || /pend/i.test(ev.tipo || '');
 }
 function classificar(ev) {
-  const t = norm(ev.ocorrencia + ' ' + ev.descricao);
-  const tipo = norm(ev.tipo);
+  // o nome da ocorrência manda quando já diz entrega/informativo: "ENTREGA REALIZADA COM RESSALVA" com a observação
+  // "1 volume foi devolvido" continua sendo entrega (não devolução)
+  const so = classificarTexto(norm(ev.ocorrencia), '');
+  if (so === 'entregue' || so === 'info') return so;
+  return classificarTexto(norm(ev.ocorrencia + ' ' + ev.descricao), norm(ev.tipo));
+}
+function classificarTexto(t, tipo) {
   // informativos: não mudam o status (ex.: comprovante anexado depois da entrega, previsão atualizada)
   if (/anexadocomprovante|comprovanteanexad|comprovantedeentregacomplementar|imagemdocomprovante|digitalizacaodocomprovante|previsaodeentregaatualizada|previsaoatualizada|^atualizacaodeentrega/.test(t)) return 'info';
   // devolução CONCLUÍDA (mercadoria já voltou ao remetente): encerra a NF, como uma entrega
   if (/ctrcdevolvido|devolvidaaoremetente|devolvidoaoremetente|devolvidaaoclientedeorigem|devolvidoaoclientedeorigem|devolucaoentregue|devolucaorealizada|devolucaoconcluida/.test(t)) return 'devolvido';
-  if (/devolu|retornoaoremetente|devolvid/.test(t)) return 'devolucao';
+  if (/devoluc|devolv|retornoaoremetente/.test(t)) return 'devolucao';
   if (/(mercadoriaentregue|entregarealizada|entregue)/.test(t) && !/naoentregue|parcial|entregueparcial/.test(t)) return 'entregue';
   if (/naoentregue|naoefetuad|prejudicad|parcial|recus|extravi|avari|sinistr|ausente|naolocaliz|enderecoincorreto|enderecoinsuficiente|fechado|retid|bloque|reentrega|insucesso|falta|roubo|aguardando|agendamento|pendencia|impedimento|naoatendid|reclamacao|mercadoriaemanalise|indeniz|sobradevolume|sobrademercadoria|tentativadeentrega|cancelad|estorno|desconhecid|notabarrad|entregaagendad|mercadoriadevolvid|desacordo|ruralzona|zonarural|arearisco|areaderisco/.test(t) || /pendencia/.test(tipo)) return 'ocorrencia';
   if (/saidaparaentrega|saiuparaentrega|emrotadeentrega|emrotaentrega|emtransitoparaentrega|saidaentrega|rotadeentrega/.test(t)) return 'saiu';
