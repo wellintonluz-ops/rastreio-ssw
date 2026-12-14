@@ -3156,11 +3156,11 @@ document.getElementById('btnTestarWorker').onclick = async () => {
 /* ===================== INDICADOR OTIF =====================
    O painel alimenta o Dashboard OTIF (projeto Firebase indicador-otif): uma linha por NF, no mesmo formato
    das colunas que o dashboard lê. Só dados operacionais (sem nome, CPF ou endereço do cliente).
-   Coleção otif_baldes/{AAAA-MM}_{NF % 8} -> nfs.{NF} = JSON da linha. Grava só o que mudou.                        */
+   Coleção otif_baldes/{AAAA-MM}_{NF % 32}: cols = nomes das colunas; nfs.{NF} = JSON com os valores na ordem de cols. Grava só o que mudou.                        */
 const OTIF_CONFIG = { apiKey: 'AIzaSyAd6apCbhv2955yuJDsbxIrna-uTGuZk6A', authDomain: 'indicador-otif.firebaseapp.com', projectId: 'indicador-otif', storageBucket: 'indicador-otif.firebasestorage.app', messagingSenderId: '1013891499495', appId: '1:1013891499495:web:6a1b99138bf03d49db2942' };
 const appOtif = firebase.initializeApp(OTIF_CONFIG, 'otif');
 const authOtif = appOtif.auth(), dbOtif = appOtif.firestore();
-const COL_OTIF = 'otif_baldes', OTIF_PARTES = 8;
+const COL_OTIF = 'otif_baldes', OTIF_PARTES = 32;
 const REGIAO_UF = { AC: 'Norte', AP: 'Norte', AM: 'Norte', PA: 'Norte', RO: 'Norte', RR: 'Norte', TO: 'Norte', AL: 'Nordeste', BA: 'Nordeste', CE: 'Nordeste', MA: 'Nordeste', PB: 'Nordeste', PE: 'Nordeste', PI: 'Nordeste', RN: 'Nordeste', SE: 'Nordeste', DF: 'Centro-Oeste', GO: 'Centro-Oeste', MT: 'Centro-Oeste', MS: 'Centro-Oeste', ES: 'Sudeste', MG: 'Sudeste', RJ: 'Sudeste', SP: 'Sudeste', PR: 'Sul', RS: 'Sul', SC: 'Sul' };
 const REF_OTIF = { rot: 'prazo negociado (planilha); sem tabela, previsão SSW', data: (i) => i.prazoNeg || i.prevISO };
 const isoLocal = (d) => { const p2 = (x) => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
@@ -3193,7 +3193,7 @@ function linhaOtif(i) {
     'Situação rastreio': (STATUS[i.status] || {}).label || '', 'Valor NF': i.valor ? Number(i.valor) : '',
   };
 }
-let otifPub = null, otifT = null, otifEnviando = false; // otifPub: NF -> JSON já publicado (por mês)
+let otifCols = null, otifPub = null, otifT = null, otifEnviando = false; // otifPub: NF -> JSON já publicado (por mês)
 const otifChip = (t, tit) => { const el = document.getElementById('statusOtif'); el.textContent = 'OTIF: ' + t; if (tit) el.title = tit; };
 function agendarOtif(ms = 60000) { clearTimeout(otifT); otifT = setTimeout(publicarOtif, ms); }
 async function publicarOtif() {
@@ -3205,13 +3205,13 @@ async function publicarOtif() {
       const nf = String(nfNum(i.nf) || ''); if (!nf) continue;
       const mes = (String(i.emissao || '').slice(0, 7) || 'sem-data') + '_' + (Number(nf) % OTIF_PARTES); // 1 MB por documento: o mês é dividido em partes
       if (!porMes.has(mes)) porMes.set(mes, new Map());
-      const l = linhaOtif(i); porMes.get(mes).set(nf, l ? JSON.stringify(l) : null);
+      const l = linhaOtif(i); if (l && !otifCols) otifCols = Object.keys(l); porMes.get(mes).set(nf, l ? JSON.stringify(otifCols.map((c) => l[c] ?? '')) : null); // compacto: só os valores (as colunas ficam em 'cols')
     }
     if (!otifPub) {
       otifPub = new Map();
       // documentos antigos (um por mês, sem partes) saem para não duplicar NFs no dashboard
       const ant = await dbOtif.collection(COL_OTIF).get();
-      for (const d of ant.docs) if (!d.id.includes('_')) await d.ref.delete();
+      for (const d of ant.docs) if (!/_\d+$/.test(d.id) || Number(d.id.split('_').pop()) >= OTIF_PARTES || !Array.isArray(d.data().cols)) await d.ref.delete();
     }
     let grav = 0, rem = 0;
     for (const [mes, nfs] of porMes) {
@@ -3224,7 +3224,7 @@ async function publicarOtif() {
       const ks = Object.keys(upd);
       for (let k = 0; k < ks.length; k += 3000) {
         const parte = {}; for (const nf of ks.slice(k, k + 3000)) parte[nf] = upd[nf];
-        await dbOtif.collection(COL_OTIF).doc(mes).set({ mes, nfs: parte, atualizadoEm: firebase.firestore.FieldValue.serverTimestamp(), por: usuario ? usuario.email : '' }, { merge: true });
+        await dbOtif.collection(COL_OTIF).doc(mes).set({ mes, cols: otifCols, nfs: parte, atualizadoEm: firebase.firestore.FieldValue.serverTimestamp(), por: usuario ? usuario.email : '' }, { merge: true });
       }
     }
     const tot = [...otifPub.values()].reduce((a, m) => a + m.size, 0);
