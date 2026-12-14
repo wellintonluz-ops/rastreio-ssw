@@ -3181,21 +3181,24 @@ function diasUteisEntre(limIso, fimIso) {
 const isoParaBR = (iso) => { const x = String(iso || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(x) ? x.split('-').reverse().join('/') : ''; };
 // nome único por transportadora no OTIF: mesmo CNPJ (raiz) ou mesmo nome sem LTDA/S.A/filial -> o nome mais usado do grupo
 let otifNomes = new Map();
+// no OTIF, Rodoligue e US Cargo entram junto com a Tempo Justo (mesma tabela de prazo)
+const OTIF_TEMPO_JUSTO = 'R05726689';
+const grupoOtif = (i) => { const g = grupoTransp(i); if (g === 'R39400855' || g === 'R13787042' || /rodoligue|uscargo/.test(norm(nomeTransportadora(i)))) return OTIF_TEMPO_JUSTO; return g; };
 function montarNomesOtif() {
   const porGrupo = new Map();
   for (const i of itens) {
     const n = limparNomeTransp(nomeTransportadora(i)).replace(/\s+/g, ' ').toUpperCase(); if (!n || /^\d/.test(n)) continue;
-    const g = grupoTransp(i); if (!porGrupo.has(g)) porGrupo.set(g, new Map());
-    const m = porGrupo.get(g); m.set(n, (m.get(n) || 0) + 1);
+    const g = grupoOtif(i), proprio = grupoTransp(i) === g; if (!porGrupo.has(g)) porGrupo.set(g, new Map());
+    const m = porGrupo.get(g); m.set(n, (m.get(n) || 0) + (proprio ? 1e6 : 1)); // o nome da própria transportadora do grupo vence
   }
   const canon = new Map(), total = new Map();
-  for (const [g, m] of porGrupo) { const [nome, q] = [...m].sort((a, b) => b[1] - a[1])[0]; canon.set(g, nome); total.set(g, [...m.values()].reduce((a, b) => a + b, 0)); }
+  for (const [g, m] of porGrupo) { const [nome] = [...m].sort((a, b) => b[1] - a[1])[0]; canon.set(g, nome); total.set(g, [...m.values()].reduce((a, b) => a + b, 0)); }
   // grupos diferentes com o mesmo nome (ignorando espaços, pontos e acentos) viram um só
   const porNome = new Map();
   for (const [g, nome] of canon) { const k = norm(nome); const a = porNome.get(k); if (!a || total.get(g) > a.q) porNome.set(k, { nome, q: total.get(g) }); }
   otifNomes = new Map([...canon].map(([g, nome]) => [g, porNome.get(norm(nome)).nome]));
 }
-const nomeOtif = (i) => otifNomes.get(grupoTransp(i)) || limparNomeTransp(nomeTransportadora(i)).toUpperCase();
+const nomeOtif = (i) => otifNomes.get(grupoOtif(i)) || limparNomeTransp(nomeTransportadora(i)).toUpperCase();
 function linhaOtif(i) {
   if (!nfNum(i.nf) || ocultaNoPainel(i) || i.status === 'nao_expedido') return null;
   const sit = situacaoPrazo(i, REF_OTIF); if (!sit) return null; // série 3, finalizada sem data ou sem data-limite
