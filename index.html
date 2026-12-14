@@ -473,7 +473,7 @@ const LS_PERIODO = 'rastreioSSW.v2.periodo';
 const LS_PERIODO2 = 'rastreioSSW.v2.periodoEmissao'; // { p: preset, de, ate }
 let mesesPeriodo = (() => { try { const v = localStorage.getItem(LS_PERIODO); return v === null ? 3 : Number(v); } catch { return 3; } })(); // 0 = tudo
 const IMPORTAR_A_PARTIR_DE = '2026-11-01'; // importação aceita só NFs emitidas a partir desta data
-const CAMPOS_SALVOS = ['qtdItens', 'freteNF', 'sacTickets', 'sacReaberto', 'tentativaEm', 'tentativaOc', 'cep', 'transpExp', 'vendaV', 'nroRomaneio', 'dataEntrega', 'semDataEntrega', 'resolvido', 'statusRastreio', 'transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
+const CAMPOS_SALVOS = ['tentV', 'qtdItens', 'freteNF', 'sacTickets', 'sacReaberto', 'tentativaEm', 'tentativaOc', 'cep', 'transpExp', 'vendaV', 'nroRomaneio', 'dataEntrega', 'semDataEntrega', 'resolvido', 'statusRastreio', 'transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
   'origem', 'adicionadoEm', 'adicionadoPor', 'status', 'mensagem', 'erroApi', 'ultOcorrencia', 'ultDescricao', 'ultData', 'ultLocal',
   'ultPendencia', 'ultPendDescricao', 'ultPendData', 'ultPendLocal', 'qtdPendencias', 'recebedor', 'agendamento', 'linkComprovante',
   'primData', 'consultadoEm', 'fonte', 'qtdWS', 'cnpjTransp'];
@@ -1527,9 +1527,12 @@ function somarDiasUteis(iso, n) {
   return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 }
 // 1ª tentativa de entrega sem sucesso por causa do destinatário (ausente, fechado, desconhecido, endereço/dados incorretos)
-const RX_TENTATIVA = /tentativadeentrega|tentativaentrega|ausente|fechad|desconhecid|(localdeentrega|endereco|destinatario|cliente|recebedor)naolocaliz|enderecoincorret|enderecoinsuficient|enderecoincomplet|enderecoerrad|dadosincomplet|dadosincorret|numeroinexist|mudouse|insucesso/;
+const RX_TENTATIVA = /tentativa|entregaagendada|zonarural|numeronaolocaliz|numeronaoencontr|ausente|fechad|desconhecid|(localdeentrega|endereco|destinatario|cliente|recebedor)naolocaliz|enderecoincorret|enderecoinsuficient|enderecoincomplet|enderecoerrad|dadosincomplet|dadosincorret|numeroinexist|mudouse|insucesso/;
+// vale a PRIMEIRA tentativa (2ª tentativa e reentrega usam a data da 1ª). "Reentrega autorizada" não é tentativa:
+// só conta se houve uma tentativa antes dela.
 function anotarTentativa(it, eventos) {
   for (const e of eventos) {
+    if (/reentrega/.test(norm(e.ocorrencia || ''))) continue;
     if (!e.dataISO || !RX_TENTATIVA.test(norm((e.ocorrencia || '') + ' ' + (e.descricao || '')))) continue;
     if (!it.tentativaEm || e.dataISO < it.tentativaEm) { it.tentativaEm = e.dataISO; it.tentativaOc = String(e.ocorrencia || '').slice(0, 80); }
   }
@@ -2355,7 +2358,14 @@ const badge = (st) => { const s = STATUS[st] || STATUS.pendente; return `<span c
 // só a data (relatórios): horários em UTC (terminados em Z) são convertidos para o horário local antes
 const fmtSoData = (iso) => { if (!iso) return ''; if (/[zZ]$|[+-]\d{2}:\d{2}$/.test(iso)) { const d = new Date(iso); if (!isNaN(d)) return d.toLocaleDateString('pt-BR'); } return fmtDia(iso); };
 const fmtDia = (iso) => { if (!iso) return ''; const [a, m, d] = iso.slice(0, 10).split('-'); return d && m && a ? `${d}/${m}/${a}` : iso; };
+let tentSalvarT = null;
 function calcularDerivados(it) {
+  // regra de tentativa revisada (v2): refaz a 1ª tentativa com todo o histórico da NF, uma vez
+  if (it.tentV !== 2 && (it.eventos || []).length) {
+    const antes = it.tentativaEm || '';
+    delete it.tentativaEm; delete it.tentativaOc; anotarTentativa(it, it.eventos); it.tentV = 2;
+    if ((it.tentativaEm || '') !== antes) { clearTimeout(tentSalvarT); tentSalvarT = setTimeout(() => salvar(), 5000); }
+  }
   // finalizada manualmente (ex.: divergência resolvida): fica só no card dela, mesmo que o rastreio mude
   if (it.resolvido) { if (!STATUS_FINALIZACAO.has(it.status)) it.statusRastreio = it.status; it.status = statusDaFinalizacao(it.resolvido); }
   // emissão: a da NF (XML); sem XML, a do CT-e (ocorrência 80 — CTRC emitido)
