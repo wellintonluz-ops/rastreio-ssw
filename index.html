@@ -2643,6 +2643,9 @@ function otifDaNF(i) {
     return { motivo: motivoOtif(i, t), origem: 'SAC', marcador: '', novo: [...new Set(ts.map((x) => x.m).filter(motivoSacNovo))].join(' | ') };
   }
   const oc = tipoPendencia(i.ultPendencia) || ((i.status === 'ocorrencia' || i.status === 'devolucao') ? (i.ultOcorrencia || '') : '');
+  // saída para entrega sem nenhum motivo anterior: também conta como atraso da transportadora
+  if (!oc && (i.status === 'saiu' || /saiuparaentrega|saidaparaentrega|emrotadeentrega/.test(norm(i.ultOcorrencia))))
+    return { motivo: 'Atraso Transportadora', origem: 'Transportadora', marcador: 'Sem ocorrência SAC — saída para entrega sem motivo', novo: '' };
   return oc ? { motivo: ehAtrasoTransp(oc) ? 'Atraso Transportadora' : oc, origem: 'Transportadora', marcador: 'Sem ocorrência SAC — motivo da transportadora', novo: '' } : { motivo: '', origem: '', marcador: '', novo: '' };
 }
 const somarDias = (iso, n) => { const d = new Date(String(iso).slice(0, 10) + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
