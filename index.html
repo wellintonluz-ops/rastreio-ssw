@@ -2644,8 +2644,15 @@ function situacaoPrazo(i, ref) {
     const d = ref.data(i); if (!d) return '';
     return dataFinalizacao(i) > String(d).slice(0, 10) ? 'fora' : 'dentro';
   }
-  if (i.status === 'devolucao' || i.status === 'devolvido' || i.emDevolucao || STATUS_FINALIZACAO.has(i.status)) return '';
+  if (serieDaNF(i) === 3 || STATUS_FINALIZACAO.has(i.status)) return ''; // só NF série 3 é devolução de fato (fica fora)
   const d = ref.data(i); if (!d) return '';
+  if (i.status === 'devolucao' || i.status === 'devolvido' || i.emDevolucao) {
+    // devolução da transportadora: tentativa até o prazo = dentro; concluída compara a data da devolução; em andamento compara hoje
+    if (tentativaNoPrazo(i, d)) return 'dentro';
+    const lim = String(d).slice(0, 10);
+    const ref2 = i.status === 'devolvido' ? String(i.ultData || '').slice(0, 10) : new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    return ref2 && ref2 > lim ? 'fora' : 'dentro';
+  }
   return diasAtrasoAte(i, d) > 0 ? 'fora' : 'dentro';
 }
 let selecionadas = new Set(), idsFiltrados = [];  // NFs marcadas na tabela / NFs do filtro atual
@@ -2741,7 +2748,7 @@ function render() {
   semAtraso.forEach((i) => { if (!naSelecao(i)) return; const r = situacaoPrazo(i, ref); if (r) contPr[r]++; else semRef++; });
   const basePr = contPr.dentro + contPr.fora;
   document.getElementById('kpisPrazoRot').innerHTML = `Prazo de entrega<br><span class="text-[11px] text-slate-400">${esc(ref.rot)}</span>`;
-  document.getElementById('kpisPrazoRot').title = `Referência: ${ref.rot}. Muda pelo filtro "Atraso". Dentro = entregue até a data, ou em aberto com a data ainda não vencida. Fora = entregue depois, ou em aberto com a data vencida. Não entram devoluções, finalizadas e NFs sem essa data (${nBR(semRef)} no filtro).`;
+  document.getElementById('kpisPrazoRot').title = `Referência: ${ref.rot}. Muda pelo filtro "Atraso". Dentro = entregue até a data, ou em aberto com a data ainda não vencida. Fora = entregue depois, ou em aberto com a data vencida. Devolução da transportadora: concluída compara a data da devolução; em andamento, hoje. Não entram NFs série 3 (devolução), finalizadas sem data e NFs sem essa data (${nBR(semRef)} no filtro).`;
   document.getElementById('kpisPrazo').innerHTML = [
     ['dentro', 'Dentro do prazo', 'text-emerald-600', 'border-l-emerald-500'],
     ['fora', 'Fora do prazo', 'text-red-600', 'border-l-red-500'],
