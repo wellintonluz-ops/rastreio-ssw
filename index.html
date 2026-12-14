@@ -1978,7 +1978,7 @@ async function consultar(ids, opcoes = {}) {
       await trabalhador();
     }
   } finally {
-    consultando = false; adiarGravacao = false;
+    consultando = false; adiarGravacao = false; revalidarSacAtraso();
     render();
     await gravarAlteracoes();
     setTimeout(() => prog.classList.add('hidden'), 800);
@@ -2234,7 +2234,7 @@ async function sincronizarOcorrencias(silencioso = true) {
   } catch (e) {
     atualizarStatusSync(e.message);
     if (!silencioso) toast('Erro ao buscar ocorrências: ' + e.message);
-  } finally { sincronizando = false; }
+  } finally { sincronizando = false; revalidarSacAtraso(); }
 }
 function atualizarStatusSync(erro) {
   const el = document.getElementById('statusSync'); if (!el) return;
@@ -2634,15 +2634,28 @@ const OC_ATRASO_TRANSP = ['ENTREGA PREJUDICADA PELO HORARIO/TRANSITO', 'CTRC EMI
   'ENTREGA AGUARDANDO INSTRUCOES', 'EMABALAGEM AVARIADA', 'EMBALAGEM AVARIADA', 'PREVISAO ENTREGA', 'ESTORNO DE BAIXA/ ENTREGA', 'PENDENCIA SOLUCIONADA - TRANSBORDO',
   'AGENDAMENTO ENTREGA', 'AGUARDANDO AGENDAMENTO DO CLIENTE', 'MERCADORIA EM CONFERENCIA NO CLIENTE', 'CTRC BAIXADO OU CANCELADO', 'SEM MOTIVO',
   'QUEBRA DO VEICULO DE ENTREGA', 'MERCADORIA RETIDA PELA FISCALIZACAO', 'FALTA DE VOLUME', 'VIA INTERDITA',
-  'ENTREGA PREJUDICADA', 'VEICULO AVARIADO', 'VEICULO SINISTRADO', 'MERCADORIA RETIDA'].map(norm); // "entrega prejudicada" e "mercadoria retida" cobrem todas as variações
+  'ENTREGA PREJUDICADA', 'VEICULO AVARIADO', 'VEICULO SINISTRADO', 'MERCADORIA RETIDA',
+  // devolução, recusa, avaria, extravio e indenização (sem ticket no SAC)
+  'MERCADORIA AVARIADA', 'DEVOLUCAO POR INSTRUCAO', 'MERCADORIA INDENIZADA', 'DEVOLUCAO AUTORIZADA', 'EM DEVOLUCAO', 'RECUSA', 'NAO PODE RECEBER',
+  'NOTA BARRADA', 'MERCADORIA EM DESACORDO', 'EXTRAVIO', 'INDENIZACAO EM ANALISE', 'AGUARDANDO AUTORIZACAO PARA DEVOLUCAO', 'AGUARDANDO AUTORIZACAO P/ DEVOLUCAO'].map(norm); // "entrega prejudicada" e "mercadoria retida" cobrem todas as variações
 const ehAtrasoTransp = (oc) => { const n = norm(oc); return !!n && OC_ATRASO_TRANSP.some((k) => n.includes(k)); };
+// ocorrência da transportadora usada como motivo quando a NF não tem ticket no SAC
+const ocTranspOtif = (i) => tipoPendencia(i.ultPendencia) || ((i.status === 'ocorrencia' || i.status === 'devolucao' || i.status === 'devolvido') ? (i.ultOcorrencia || '') : '');
+// a cada atualização das ocorrências: NFs com motivo "Atraso Transportadora" e sem SAC são conferidas de novo na base do SAC
+function revalidarSacAtraso() {
+  if (!baseCarregada) return;
+  const lista = itens.filter((i) => !(i.sacTickets || []).length && ehAtrasoTransp(ocTranspOtif(i)));
+  if (!lista.length) return;
+  for (const i of lista) delete i.sacVer;
+  cruzarSacPendentes(lista).catch((e) => console.warn('[SAC]', e));
+}
 function otifDaNF(i) {
   const ts = i.sacTickets || [];
   if (ts.length) {
     const t = (i.resolvido && i.resolvido.ticket && ts.find((x) => x.n === i.resolvido.ticket)) || ts[ts.length - 1];
     return { motivo: motivoOtif(i, t), origem: 'SAC', marcador: '', novo: [...new Set(ts.map((x) => x.m).filter(motivoSacNovo))].join(' | ') };
   }
-  const oc = tipoPendencia(i.ultPendencia) || ((i.status === 'ocorrencia' || i.status === 'devolucao') ? (i.ultOcorrencia || '') : '');
+  const oc = tipoPendencia(i.ultPendencia) || ((i.status === 'ocorrencia' || i.status === 'devolucao' || i.status === 'devolvido') ? (i.ultOcorrencia || '') : '');
   // saída para entrega sem nenhum motivo anterior: também conta como atraso da transportadora
   if (!oc && (i.status === 'saiu' || /saiuparaentrega|saidaparaentrega|emrotadeentrega/.test(norm(i.ultOcorrencia))))
     return { motivo: 'Atraso Transportadora', origem: 'Transportadora', marcador: 'Sem ocorrência SAC — saída para entrega sem motivo', novo: '' };
