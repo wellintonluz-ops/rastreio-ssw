@@ -473,7 +473,7 @@ const LS_PERIODO = 'rastreioSSW.v2.periodo';
 const LS_PERIODO2 = 'rastreioSSW.v2.periodoEmissao'; // { p: preset, de, ate }
 let mesesPeriodo = (() => { try { const v = localStorage.getItem(LS_PERIODO); return v === null ? 3 : Number(v); } catch { return 3; } })(); // 0 = tudo
 const IMPORTAR_A_PARTIR_DE = '2026-11-01'; // importação aceita só NFs emitidas a partir desta data
-const CAMPOS_SALVOS = ['sacTickets', 'sacReaberto', 'tentativaEm', 'tentativaOc', 'cep', 'transpExp', 'vendaV', 'nroRomaneio', 'dataEntrega', 'semDataEntrega', 'resolvido', 'statusRastreio', 'transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
+const CAMPOS_SALVOS = ['qtdItens', 'freteNF', 'sacTickets', 'sacReaberto', 'tentativaEm', 'tentativaOc', 'cep', 'transpExp', 'vendaV', 'nroRomaneio', 'dataEntrega', 'semDataEntrega', 'resolvido', 'statusRastreio', 'transpVenda', 'transpXmlAlt', 'dataPedido', 'saidaNF', 'previsaoCliente', 'entradaExpedicao', 'dataRomaneio', 'vendaEm', 'emissaoCte', 'emDevolucao', 'previsaoTransp', 'previsaoTranspEm', 'cnpjTranspNF', 'xmlEm', 'nf', 'chave', 'pedido', 'cliente', 'cidadeDestino', 'previsao', 'previsaoSSW', 'emissao', 'transportadora', 'valor',
   'origem', 'adicionadoEm', 'adicionadoPor', 'status', 'mensagem', 'erroApi', 'ultOcorrencia', 'ultDescricao', 'ultData', 'ultLocal',
   'ultPendencia', 'ultPendDescricao', 'ultPendData', 'ultPendLocal', 'qtdPendencias', 'recebedor', 'agendamento', 'linkComprovante',
   'primData', 'consultadoEm', 'fonte', 'qtdWS', 'cnpjTransp'];
@@ -1412,11 +1412,18 @@ function transpDaVenda(v) {
   return '';
 }
 // copia as datas (e a transportadora) do relatório para a NF do painel; devolve true se mudou algo
+// número da planilha: "1.234,56", "1234.56" ou "R$ 12,90"
+const numBR = (x) => { if (typeof x === 'number') return x; let t = String(x ?? '').replace(/[^\d,.-]/g, ''); if (!t) return 0; if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); const n = Number(t); return Number.isFinite(n) ? n : 0; };
 function aplicarVendaNaNF(it, v) {
   let mudou = false;
   const tv = transpDaVenda(v); if (tv && it.transpVenda !== tv) { it.transpVenda = tv; mudou = true; }
   const te = transpExpDaVenda(v); if ((it.transpExp || '') !== te) { if (te) it.transpExp = te; else delete it.transpExp; mudou = true; }
-  if (it.vendaV !== 2) { it.vendaV = 2; mudou = true; }
+  // quantidade de itens (soma da coluna Qtd) e frete da NF (coluna "Frete da NF"), usados no Dashboard OTIF
+  const qtd = (v.itens || []).reduce((a, x) => { const k = Object.keys(x).find((h) => norm(h) === 'qtd'); return a + (k ? numBR(x[k]) : 0); }, 0);
+  if (qtd && it.qtdItens !== qtd) { it.qtdItens = qtd; mudou = true; }
+  const kf = Object.keys(v.cab || {}).find((h) => /^fretedanf$|^valordofrete$|^frete$/.test(norm(h)));
+  if (kf) { const fr = numBR(v.cab[kf]); if (it.freteNF !== fr) { it.freteNF = fr; mudou = true; } }
+  if (it.vendaV !== 3) { it.vendaV = 3; mudou = true; }
   const nr = nroRomaneioDaVenda(v); if (nr && it.nroRomaneio !== nr) { it.nroRomaneio = nr; mudou = true; }
   for (const [campo] of DATAS_VENDA) { const val = (v.datas || {})[campo] || ''; if (val && it[campo] !== val) { it[campo] = val; mudou = true; } }
   if (!it.vendaEm) { it.vendaEm = new Date().toISOString(); mudou = true; }
@@ -1788,7 +1795,7 @@ async function importarVendas(arquivo) {
 let cruzandoVendas = false;
 async function cruzarVendasPendentes(lista) {
   if (cruzandoVendas || !db || !usuario) return;
-  const alvo = (lista || itens).filter((it) => nfNum(it.nf) && (!it.vendaEm || it.vendaV !== 2 || (!it.transportadora && !it.cnpjTransp && !it.transpVenda)));
+  const alvo = (lista || itens).filter((it) => nfNum(it.nf) && (!it.vendaEm || it.vendaV !== 3 || (!it.transportadora && !it.cnpjTransp && !it.transpVenda)));
   if (!alvo.length) return;
   cruzandoVendas = true;
   try {
@@ -3191,6 +3198,7 @@ function linhaOtif(i) {
     'TRANSPORTADORA': nomeTransportadora(i), 'Região': REGIAO_UF[(uf || '').toUpperCase()] || '', 'UF': (uf || '').toUpperCase(), 'Cidade': cid || '',
     'Motivos': o.motivo, 'Origem do motivo': o.origem, 'Marcador': [o.marcador, i.tentNoPrazo || i.tentNoPrazoSSW ? 'Tentativa no prazo' : '', i.entregueAposDesist ? 'Entregue após finalização pelo SAC' : ''].filter(Boolean).join(', '),
     'Situação rastreio': (STATUS[i.status] || {}).label || '', 'Valor NF': i.valor ? Number(i.valor) : '',
+    'Qt Pedida': i.qtdItens || '', 'Valor Frete': i.freteNF ?? '',
   };
 }
 let otifCols = null, otifPub = null, otifT = null, otifEnviando = false; // otifPub: NF -> JSON já publicado (por mês)
