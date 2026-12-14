@@ -3179,6 +3179,23 @@ function diasUteisEntre(limIso, fimIso) {
   return n;
 }
 const isoParaBR = (iso) => { const x = String(iso || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(x) ? x.split('-').reverse().join('/') : ''; };
+// nome único por transportadora no OTIF: mesmo CNPJ (raiz) ou mesmo nome sem LTDA/S.A/filial -> o nome mais usado do grupo
+let otifNomes = new Map();
+function montarNomesOtif() {
+  const porGrupo = new Map();
+  for (const i of itens) {
+    const n = limparNomeTransp(nomeTransportadora(i)).replace(/\s+/g, ' ').toUpperCase(); if (!n || /^\d/.test(n)) continue;
+    const g = grupoTransp(i); if (!porGrupo.has(g)) porGrupo.set(g, new Map());
+    const m = porGrupo.get(g); m.set(n, (m.get(n) || 0) + 1);
+  }
+  const canon = new Map(), total = new Map();
+  for (const [g, m] of porGrupo) { const [nome, q] = [...m].sort((a, b) => b[1] - a[1])[0]; canon.set(g, nome); total.set(g, [...m.values()].reduce((a, b) => a + b, 0)); }
+  // grupos diferentes com o mesmo nome (ignorando espaços, pontos e acentos) viram um só
+  const porNome = new Map();
+  for (const [g, nome] of canon) { const k = norm(nome); const a = porNome.get(k); if (!a || total.get(g) > a.q) porNome.set(k, { nome, q: total.get(g) }); }
+  otifNomes = new Map([...canon].map(([g, nome]) => [g, porNome.get(norm(nome)).nome]));
+}
+const nomeOtif = (i) => otifNomes.get(grupoTransp(i)) || limparNomeTransp(nomeTransportadora(i)).toUpperCase();
 function linhaOtif(i) {
   if (!nfNum(i.nf) || ocultaNoPainel(i) || i.status === 'nao_expedido') return null;
   const sit = situacaoPrazo(i, REF_OTIF); if (!sit) return null; // série 3, finalizada sem data ou sem data-limite
@@ -3195,7 +3212,7 @@ function linhaOtif(i) {
     'Data expedição': isoParaBR(i.dataRomaneio || i.saidaNF || i.emissaoCte), 'Prazo transportadora': isoParaBR(lim), 'Origem do prazo': i.prazoOrigem === 'tabela' ? 'Tabela negociada' : 'Previsão SSW',
     'Data de entrega': isoParaBR(fim), 'Status Entrega': sit === 'fora' ? 'Fora do Prazo' : 'Dentro do Prazo', 'DIAS ATRASOS ÚTEIS': atraso,
     'Entrega divergente?': (i.divergencias || []).length ? 'Sim' : 'Não', 'Divergência': (i.divergencias || []).join(', '),
-    'TRANSPORTADORA': nomeTransportadora(i), 'Região': REGIAO_UF[(uf || '').toUpperCase()] || '', 'UF': (uf || '').toUpperCase(), 'Cidade': cid || '',
+    'TRANSPORTADORA': nomeOtif(i), 'Região': REGIAO_UF[(uf || '').toUpperCase()] || '', 'UF': (uf || '').toUpperCase(), 'Cidade': cid || '',
     'Motivos': o.motivo, 'Origem do motivo': o.origem, 'Marcador': [o.marcador, i.tentNoPrazo || i.tentNoPrazoSSW ? 'Tentativa no prazo' : '', i.entregueAposDesist ? 'Entregue após finalização pelo SAC' : ''].filter(Boolean).join(', '),
     'Situação rastreio': (STATUS[i.status] || {}).label || '', 'Valor NF': i.valor ? Number(i.valor) : '',
     'Qt Pedida': i.qtdItens || '', 'Valor Frete': i.freteNF ?? '',
@@ -3208,6 +3225,7 @@ async function publicarOtif() {
   if (!authOtif.currentUser || !baseCarregada || otifEnviando) return;
   otifEnviando = true;
   try {
+    montarNomesOtif();
     const porMes = new Map();
     for (const i of itens) {
       const nf = String(nfNum(i.nf) || ''); if (!nf) continue;
