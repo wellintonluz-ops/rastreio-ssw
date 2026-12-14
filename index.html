@@ -415,6 +415,7 @@ const FINALIZACOES = [
   { k: 'sac_avaria', label: 'Avaria sem entrega (SAC)', status: 'sac', pode: () => false },
   { k: 'sac_atraso', label: 'Atraso na entrega — cliente cancelou (SAC)', status: 'sac', pode: () => false },
   // automática: endereço/cadastro do cliente, insucesso na entrega, região não atendida, estorno indevido -> dentro do prazo
+  { k: 'sac_erro_op', label: 'Erro operacional antes da entrega (SAC)', status: 'sac', pode: () => false },
   { k: 'sac_cliente', label: 'Finalizada pelo SAC — dentro do prazo (SAC)', status: 'sac', pode: () => false },
 ];
 const STATUS_FINALIZACAO = new Set(FINALIZACOES.map((f) => f.status));
@@ -2591,9 +2592,11 @@ function regraTicket(it, t) {
   const ent = it.dataEntregaVis ? it.dataEntregaVis.slice(0, 10) : '';
   const recebeu = !!(ent && (!t.d || ent <= t.d));
   const parcial = /parcial/i.test((t.a || '') + ' ' + m);
-  // defeito de fabricação e erro operacional: o cliente só constata depois de receber -> sempre entrega divergente,
-  // mesmo sem a entrega registrada no rastreio
-  if (cat === 'defeito' || cat === 'erro_operacional') return { divergencia: DIVERGENCIA[cat] };
+  // defeito de fabricação: o cliente só constata depois de receber -> sempre entrega divergente
+  if (cat === 'defeito') return { divergencia: DIVERGENCIA[cat] };
+  // erro operacional (item fora de estoque, falha no sistema, troca de modelo): com data de entrega -> divergência;
+  // ainda não entregue -> finaliza na data do ticket, dentro do prazo
+  if (cat === 'erro_operacional') return ent ? { divergencia: DIVERGENCIA[cat] } : { fin: 'sac_erro_op', data: 'ticket' };
   if (recebeu) return DIVERGENCIA[cat] ? { divergencia: DIVERGENCIA[cat] } : {};
   if (cat === 'arrependimento') return { fin: 'desistencia_compra', data: 'ticket' };
   if (cat === 'sinistro') return { fin: 'sac_sinistro', data: 'ticket' };
@@ -2604,7 +2607,7 @@ function regraTicket(it, t) {
   return {};
 }
 // ===== Padronização OTIF dos motivos do SAC (usada só no relatório exportado; a tela mantém o motivo original) =====
-const PRAZO_FIXO_SAC = { desistencia_compra: 'dentro', sac_cliente: 'dentro', sac_sinistro: 'fora', sac_extravio: 'fora' };
+const PRAZO_FIXO_SAC = { sac_erro_op: 'dentro', desistencia_compra: 'dentro', sac_cliente: 'dentro', sac_sinistro: 'fora', sac_extravio: 'fora' };
 const MOTIVOS_SAC_CONHECIDOS = new Set([
   'Arrependimento de compra - Desistência', 'Arrependimento de compra - Não atende a qualidade esperada', 'Arrependimento de compra - Devolução Agilizada ML',
   'Defeito de fabricação GERAL - Empeno (encurvamento) OU Desnível', 'Defeito de fabricação GERAL - Risco OU Trinca', 'Defeito de fabricação VAB - Vazamento devido fissura',
