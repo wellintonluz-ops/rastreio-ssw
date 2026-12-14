@@ -3187,7 +3187,7 @@ const grupoOtif = (i) => { const g = grupoTransp(i); if (g === 'R39400855' || g 
 function montarNomesOtif() {
   const porGrupo = new Map();
   for (const i of itens) {
-    const n = limparNomeTransp(nomeTransportadora(i)).replace(/\s+/g, ' ').toUpperCase(); if (!n || /^\d/.test(n)) continue;
+    const n = limparNomeTransp(nomeTransportadora(i)).replace(/\s+/g, ' ').toUpperCase(); if (!n || /^(\d|CNPJ)/.test(n)) continue;
     const g = grupoOtif(i), proprio = grupoTransp(i) === g; if (!porGrupo.has(g)) porGrupo.set(g, new Map());
     const m = porGrupo.get(g); m.set(n, (m.get(n) || 0) + (proprio ? 1e6 : 1)); // o nome da própria transportadora do grupo vence
   }
@@ -3197,6 +3197,7 @@ function montarNomesOtif() {
   const porNome = new Map();
   for (const [g, nome] of canon) { const k = norm(nome); const a = porNome.get(k); if (!a || total.get(g) > a.q) porNome.set(k, { nome, q: total.get(g) }); }
   otifNomes = new Map([...canon].map(([g, nome]) => [g, porNome.get(norm(nome)).nome]));
+  otifNomes.set(OTIF_TEMPO_JUSTO, 'TEMPO JUSTO TRANSPORTES LOGISTICA E ARMAZEM');
 }
 const nomeOtif = (i) => otifNomes.get(grupoOtif(i)) || limparNomeTransp(nomeTransportadora(i)).toUpperCase();
 function linhaOtif(i) {
@@ -3226,6 +3227,8 @@ const otifChip = (t, tit) => { const el = document.getElementById('statusOtif');
 function agendarOtif(ms = 60000) { clearTimeout(otifT); otifT = setTimeout(publicarOtif, ms); }
 async function publicarOtif() {
   if (!authOtif.currentUser || !baseCarregada || otifEnviando) return;
+  // espera a tabela de prazos e o cruzamento com vendas/SAC: sem eles as linhas sairiam incompletas (e NFs seriam retiradas)
+  if (!prazosCarregados || cruzandoVendas) { agendarOtif(15000); return; }
   otifEnviando = true;
   try {
     montarNomesOtif();
