@@ -3229,7 +3229,13 @@ function linhaOtif(i) {
   };
 }
 let otifCols = null, otifPub = null, otifT = null, otifEnviando = false; // otifPub: NF -> JSON já publicado (por mês)
-const otifChip = (t, tit) => { const el = document.getElementById('statusOtif'); el.textContent = 'OTIF: ' + t; if (tit) el.title = tit; };
+const otifChip = (t, tit) => {
+  const el = document.getElementById('statusOtif'); el.textContent = 'OTIF: ' + t; if (tit) el.title = tit;
+  // desconectado ou com erro: destaca em âmbar para não passar despercebido (sem conexão o Dashboard OTIF não recebe atualizações deste computador)
+  const alerta = t === 'conectar' || t === 'erro';
+  el.className = 'px-2 py-1 rounded text-xs whitespace-nowrap ' + (alerta ? 'bg-amber-500 text-slate-900 font-semibold animate-pulse' : 'bg-slate-800 text-slate-300');
+  if (t === 'conectar') el.textContent = '⚠ Conectar OTIF';
+};
 function agendarOtif(ms = 60000) { clearTimeout(otifT); otifT = setTimeout(publicarOtif, ms); }
 async function publicarOtif() {
   if (!authOtif.currentUser || !baseCarregada || otifEnviando) return;
