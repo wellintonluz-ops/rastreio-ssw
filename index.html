@@ -2619,6 +2619,12 @@ function motivoOtif(it, t) {
   return m || '(sem motivo)'; // erro operacional, CNPJ, insucesso, região, estorno e motivos novos: como consta no relatório
 }
 // motivo OTIF da NF: o ticket que finalizou; senão o último ticket; sem SAC, a ocorrência da transportadora (com marcador)
+// ocorrências da transportadora que, no OTIF, entram como "Atraso Transportadora"
+const OC_ATRASO_TRANSP = ['ENTREGA PREJUDICADA PELO HORARIO/TRANSITO', 'CTRC EMITIDO PARA EFEITO DE FRETE OU IMPOSTO', 'SOBRA DE VOLUME/MERCADORIA',
+  'ENTREGA AGUARDANDO INSTRUCOES', 'EMABALAGEM AVARIADA', 'EMBALAGEM AVARIADA', 'PREVISAO ENTREGA', 'ESTORNO DE BAIXA/ ENTREGA', 'PENDENCIA SOLUCIONADA - TRANSBORDO',
+  'AGENDAMENTO ENTREGA', 'AGUARDANDO AGENDAMENTO DO CLIENTE', 'MERCADORIA EM CONFERENCIA NO CLIENTE', 'CTRC BAIXADO OU CANCELADO', 'SEM MOTIVO',
+  'QUEBRA DO VEICULO DE ENTREGA', 'MERCADORIA RETIDA PELA FISCALIZACAO', 'FALTA DE VOLUME', 'VIA INTERDITA'].map(norm);
+const ehAtrasoTransp = (oc) => { const n = norm(oc); return !!n && OC_ATRASO_TRANSP.some((k) => n.includes(k)); };
 function otifDaNF(i) {
   const ts = i.sacTickets || [];
   if (ts.length) {
@@ -2626,7 +2632,7 @@ function otifDaNF(i) {
     return { motivo: motivoOtif(i, t), origem: 'SAC', marcador: '', novo: [...new Set(ts.map((x) => x.m).filter(motivoSacNovo))].join(' | ') };
   }
   const oc = tipoPendencia(i.ultPendencia) || ((i.status === 'ocorrencia' || i.status === 'devolucao') ? (i.ultOcorrencia || '') : '');
-  return oc ? { motivo: oc, origem: 'Transportadora', marcador: 'Sem ocorrência SAC — motivo da transportadora', novo: '' } : { motivo: '', origem: '', marcador: '', novo: '' };
+  return oc ? { motivo: ehAtrasoTransp(oc) ? 'Atraso Transportadora' : oc, origem: 'Transportadora', marcador: 'Sem ocorrência SAC — motivo da transportadora', novo: '' } : { motivo: '', origem: '', marcador: '', novo: '' };
 }
 const somarDias = (iso, n) => { const d = new Date(String(iso).slice(0, 10) + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
 // data de finalização: da solicitação; nas regras "após o prazo", se a solicitação ainda estiver no prazo, vale o dia seguinte ao prazo negociado
