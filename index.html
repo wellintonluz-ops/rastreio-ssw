@@ -2639,6 +2639,11 @@ const REF_PRAZO = {
   todas: { rot: 'previsão principal (cliente ou SSW)', data: (i) => i.prevPrincipal },
 };
 function situacaoPrazo(i, ref) {
+  if (serieDaNF(i) === 3) return '';
+  // devolução (em andamento ou concluída) com ticket SAC de desistência de compra (cliente desistiu antes de receber):
+  // não penaliza a transportadora -> dentro do prazo
+  const st = STATUS_FINALIZACAO.has(i.status) ? (i.statusRastreio || '') : i.status;
+  if ((st === 'devolucao' || st === 'devolvido' || i.emDevolucao) && (i.sacMotivos || []).some(ehDesistencia) && ref.data(i)) return 'dentro';
   if (STATUS_FINALIZACAO.has(i.status) && i.resolvido && i.resolvido.dataFinal) {
     // finalizada com data (ex.: desistência de compra na data da solicitação): compara a data de finalização com o prazo
     const d = ref.data(i); if (!d) return '';
@@ -2748,7 +2753,7 @@ function render() {
   semAtraso.forEach((i) => { if (!naSelecao(i)) return; const r = situacaoPrazo(i, ref); if (r) contPr[r]++; else semRef++; });
   const basePr = contPr.dentro + contPr.fora;
   document.getElementById('kpisPrazoRot').innerHTML = `Prazo de entrega<br><span class="text-[11px] text-slate-400">${esc(ref.rot)}</span>`;
-  document.getElementById('kpisPrazoRot').title = `Referência: ${ref.rot}. Muda pelo filtro "Atraso". Dentro = entregue até a data, ou em aberto com a data ainda não vencida. Fora = entregue depois, ou em aberto com a data vencida. Devolução da transportadora: concluída compara a data da devolução; em andamento, hoje. Não entram NFs série 3 (devolução), finalizadas sem data e NFs sem essa data (${nBR(semRef)} no filtro).`;
+  document.getElementById('kpisPrazoRot').title = `Referência: ${ref.rot}. Muda pelo filtro "Atraso". Dentro = entregue até a data, ou em aberto com a data ainda não vencida. Fora = entregue depois, ou em aberto com a data vencida. Devolução da transportadora: concluída compara a data da devolução; em andamento, hoje. Devolução com SAC de desistência de compra = dentro. Não entram NFs série 3 (devolução), finalizadas sem data e NFs sem essa data (${nBR(semRef)} no filtro).`;
   document.getElementById('kpisPrazo').innerHTML = [
     ['dentro', 'Dentro do prazo', 'text-emerald-600', 'border-l-emerald-500'],
     ['fora', 'Fora do prazo', 'text-red-600', 'border-l-red-500'],
