@@ -2637,7 +2637,7 @@ const OC_ATRASO_TRANSP = ['ENTREGA PREJUDICADA PELO HORARIO/TRANSITO', 'CTRC EMI
   'ENTREGA PREJUDICADA', 'VEICULO AVARIADO', 'VEICULO SINISTRADO', 'MERCADORIA RETIDA',
   // devolução, recusa, avaria, extravio e indenização (sem ticket no SAC)
   'MERCADORIA AVARIADA', 'DEVOLUCAO POR INSTRUCAO', 'MERCADORIA INDENIZADA', 'DEVOLUCAO AUTORIZADA', 'EM DEVOLUCAO', 'RECUSA', 'NAO PODE RECEBER',
-  'NOTA BARRADA', 'MERCADORIA EM DESACORDO', 'EXTRAVIO', 'INDENIZACAO EM ANALISE', 'AGUARDANDO AUTORIZACAO PARA DEVOLUCAO', 'AGUARDANDO AUTORIZACAO P/ DEVOLUCAO'].map(norm); // "entrega prejudicada" e "mercadoria retida" cobrem todas as variações
+  'NOTA BARRADA', 'MERCADORIA EM DESACORDO', 'EXTRAVIO', 'INDENIZACAO EM ANALISE', 'AGUARDANDO AUTORIZACAO PARA DEVOLUCAO', 'AGUARDANDO AUTORIZACAO P/ DEVOLUCAO', 'GRADE DE DEVOLUCAO', 'GRADE DEVOLUCAO'].map(norm); // "entrega prejudicada" e "mercadoria retida" cobrem todas as variações
 const ehAtrasoTransp = (oc) => { const n = norm(oc); return !!n && OC_ATRASO_TRANSP.some((k) => n.includes(k)); };
 // ocorrência da transportadora usada como motivo quando a NF não tem ticket no SAC
 const ocTranspOtif = (i) => tipoPendencia(i.ultPendencia) || ((i.status === 'ocorrencia' || i.status === 'devolucao' || i.status === 'devolvido') ? (i.ultOcorrencia || '') : '');
@@ -3246,6 +3246,11 @@ function linhaOtif(i) {
   const o = otifDaNF(i);
   // fora do prazo com motivo de tentativa de entrega da transportadora: no OTIF vira um motivo só
   if (sit === 'fora' && o.origem === 'Transportadora' && (/reentrega/.test(norm(o.motivo)) || RX_TENTATIVA.test(norm(o.motivo)))) o.motivo = 'Local de entrega não localizado'; // inclui reentrega autorizada
+  // fora do prazo sem justificativa (sem motivo, saída/liberado para entrega, entrega/comprovante): atraso da transportadora
+  if (sit === 'fora' && o.origem !== 'SAC' && (!o.motivo || /^semmotivo$|saidaparaentrega|saiuparaentrega|liberadoparaentrega|comprovante|notafiscalentregue|ctrcentregue|entregarealizada/.test(norm(o.motivo)))) {
+    if (!o.motivo) o.marcador = 'Fora do prazo sem motivo informado';
+    o.motivo = 'Atraso Transportadora'; o.origem = 'Transportadora';
+  }
   return {
     'Numero NF': String(nfNum(i.nf)), 'Pedido': i.pedido || '', 'Data Pedido': isoParaBR(i.dataPedido || i.emissao), 'Emissão NF': isoParaBR(i.emissao),
     'Data expedição': isoParaBR(i.dataRomaneio || i.saidaNF || i.emissaoCte), 'Prazo transportadora': isoParaBR(lim), 'Origem do prazo': i.prazoOrigem === 'tabela' ? 'Tabela negociada' : 'Previsão SSW',
