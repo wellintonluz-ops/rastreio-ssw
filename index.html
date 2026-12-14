@@ -58,6 +58,7 @@
         <span id="statusBase" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs" title="Base compartilhada no Firebase">Base: carregando…</span>
         <span id="statusSync" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs cursor-pointer">Ocorrências SSW: —</span>
         <span id="statusAuto" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs whitespace-nowrap" title="O rastreio público de todas as NFs em aberto (não entregues nem devolvidas) é atualizado sozinho a cada 1 hora enquanto o painel estiver aberto (só um computador faz por vez). Os botões de atualizar continuam valendo para atualizar antes.">Rastreio público: —</span>
+        <button id="statusOtif" class="px-2 py-1 rounded bg-slate-800 text-slate-300 text-xs whitespace-nowrap" title="Envio dos indicadores para o Dashboard OTIF (projeto indicador-otif)">OTIF: —</button>
         <button id="btnConfig" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700">⚙️ Configurações</button>
         <span id="userEmail" class="text-slate-300 hidden md:inline"></span>
         <button id="btnSair" class="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700">Sair</button>
@@ -850,7 +851,7 @@ async function carregarBase() {
     unsubBase = col.where('atualizadoEm', '>', desde).onSnapshot({ includeMetadataChanges: true }, (snap) => {
       let mudou = false;
       snap.docChanges().forEach((ch) => { if (ch.type !== 'removed') { aplicarBalde(ch.doc); mudou = true; } });
-      if (!snap.metadata.fromCache) { baseCarregada = true; pronto(); if (sacRecruzarPend) recruzarSacTodas(); }
+      if (!snap.metadata.fromCache) { baseCarregada = true; pronto(); if (sacRecruzarPend) recruzarSacTodas(); agendarOtif(15000); }
       const confirmouAgora = !snap.metadata.fromCache && !jaConfirmou; if (confirmouAgora) jaConfirmou = true;
       if (mudou || confirmouAgora) { reconstruirLista(); render(); if (detalheId && itensPorId.has(detalheId)) abrirDetalhe(detalheId, false); }
       atualizarStatusBase();
@@ -859,7 +860,7 @@ async function carregarBase() {
 }
 
 // Grava só o que mudou: 1 operação por balde. Chamado com atraso para juntar várias mudanças.
-function salvar() { clearTimeout(gravacaoT); if (!adiarGravacao) gravacaoT = setTimeout(() => gravarAlteracoes(), 1200); }
+function salvar() { clearTimeout(gravacaoT); if (!adiarGravacao) gravacaoT = setTimeout(() => gravarAlteracoes(), 1200); if (typeof agendarOtif === 'function') agendarOtif(); }
 let ultimaGravacao = 0;
 // Grava só as NFs que mudaram, agrupadas por balde. Cada envio ao Firestore tem no máximo ~3 MB e 400 documentos
 // (o limite do Firestore é 10 MB por envio). Devolve true se gravou tudo.
@@ -985,9 +986,9 @@ auth.onAuthStateChanged(async (u) => {
 document.getElementById('btnLogin').onclick = async () => {
   const p = new firebase.auth.GoogleAuthProvider();
   p.setCustomParameters({ hd: DOMINIO_PERMITIDO, prompt: 'select_account' });
-  try { await auth.signInWithPopup(p); } catch (e) { document.getElementById('msgLogin').textContent = e.message; }
+  try { const r = await auth.signInWithPopup(p); if (r && r.credential && !authOtif.currentUser) authOtif.signInWithCredential(r.credential).catch((e) => console.warn('[OTIF]', e)); } catch (e) { document.getElementById('msgLogin').textContent = e.message; }
 };
-document.getElementById('btnSair').onclick = () => { if (unsubBase) { unsubBase(); unsubBase = null; } auth.signOut(); };
+document.getElementById('btnSair').onclick = () => { if (unsubBase) { unsubBase(); unsubBase = null; } auth.signOut(); authOtif.signOut().catch(() => {}); };
 
 /* ===================== WORKER ===================== */
 async function chamarWorker(caminho, opts = {}) {
@@ -3150,6 +3151,87 @@ document.getElementById('btnSalvarConfig').onclick = () => {
 document.getElementById('btnTestarWorker').onclick = async () => {
   try { localStorage.setItem(LS_WORKER, document.getElementById('cfgWorker').value.trim() || WORKER_PADRAO); } catch {}
   toast((await verificarWorker()) ? 'Worker respondeu!' : 'Worker não respondeu — veja o erro abaixo.');
+};
+
+/* ===================== INDICADOR OTIF =====================
+   O painel alimenta o Dashboard OTIF (projeto Firebase indicador-otif): uma linha por NF, no mesmo formato
+   das colunas que o dashboard lê. Só dados operacionais (sem nome, CPF ou endereço do cliente).
+   Coleção otif_baldes/{AAAA-MM} -> nfs.{NF} = JSON da linha. Grava só o que mudou.                        */
+const OTIF_CONFIG = { apiKey: 'AIzaSyAd6apCbhv2955yuJDsbxIrna-uTGuZk6A', authDomain: 'indicador-otif.firebaseapp.com', projectId: 'indicador-otif', storageBucket: 'indicador-otif.firebasestorage.app', messagingSenderId: '1013891499495', appId: '1:1013891499495:web:6a1b99138bf03d49db2942' };
+const appOtif = firebase.initializeApp(OTIF_CONFIG, 'otif');
+const authOtif = appOtif.auth(), dbOtif = appOtif.firestore();
+const COL_OTIF = 'otif_baldes';
+const REGIAO_UF = { AC: 'Norte', AP: 'Norte', AM: 'Norte', PA: 'Norte', RO: 'Norte', RR: 'Norte', TO: 'Norte', AL: 'Nordeste', BA: 'Nordeste', CE: 'Nordeste', MA: 'Nordeste', PB: 'Nordeste', PE: 'Nordeste', PI: 'Nordeste', RN: 'Nordeste', SE: 'Nordeste', DF: 'Centro-Oeste', GO: 'Centro-Oeste', MT: 'Centro-Oeste', MS: 'Centro-Oeste', ES: 'Sudeste', MG: 'Sudeste', RJ: 'Sudeste', SP: 'Sudeste', PR: 'Sul', RS: 'Sul', SC: 'Sul' };
+const REF_OTIF = { rot: 'prazo negociado (planilha); sem tabela, previsão SSW', data: (i) => i.prazoNeg || i.prevISO };
+const isoLocal = (d) => { const p2 = (x) => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+// dias úteis entre a data-limite e a data final (sem sábados, domingos e feriados nacionais)
+function diasUteisEntre(limIso, fimIso) {
+  if (!limIso || !fimIso || fimIso <= limIso) return 0;
+  const d = new Date(limIso.slice(0, 10) + 'T12:00:00'); let n = 0;
+  while (isoLocal(d) < fimIso) { d.setDate(d.getDate() + 1); const w = d.getDay(); if (w !== 0 && w !== 6 && !feriadosNacionais(d.getFullYear()).has(isoLocal(d))) n++; }
+  return n;
+}
+const isoParaBR = (iso) => { const x = String(iso || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(x) ? x.split('-').reverse().join('/') : ''; };
+function linhaOtif(i) {
+  if (!nfNum(i.nf) || ocultaNoPainel(i) || i.status === 'nao_expedido') return null;
+  const sit = situacaoPrazo(i, REF_OTIF); if (!sit) return null; // série 3, finalizada sem data ou sem data-limite
+  const lim = String(REF_OTIF.data(i) || '').slice(0, 10);
+  // data de "entrega" para o OTIF: entrega; finalização pelo SAC; ou conclusão da devolução
+  let fim = i.dataEntregaVis ? (/[zZ]$/.test(i.dataEntregaVis) ? isoLocal(new Date(i.dataEntregaVis)) : i.dataEntregaVis.slice(0, 10)) : '';
+  if (!fim && STATUS_FINALIZACAO.has(i.status) && i.resolvido && i.resolvido.dataFinal) fim = dataFinalizacao(i);
+  if (!fim && (i.status === 'devolvido' || (STATUS_FINALIZACAO.has(i.status) && i.statusRastreio === 'devolvido'))) fim = String(i.ultData || '').slice(0, 10);
+  const atraso = sit === 'fora' ? diasUteisEntre(lim, fim || isoLocal(new Date())) : 0;
+  const [cid, uf] = String(i.cidadeDestino || '').split(' / ').map((x) => (x || '').trim());
+  const o = otifDaNF(i);
+  return {
+    'Numero NF': String(nfNum(i.nf)), 'Pedido': i.pedido || '', 'Data Pedido': isoParaBR(i.dataPedido || i.emissao), 'Emissão NF': isoParaBR(i.emissao),
+    'Data expedição': isoParaBR(i.dataRomaneio || i.saidaNF || i.emissaoCte), 'Prazo transportadora': isoParaBR(lim), 'Origem do prazo': i.prazoOrigem === 'tabela' ? 'Tabela negociada' : 'Previsão SSW',
+    'Data de entrega': isoParaBR(fim), 'Status Entrega': sit === 'fora' ? 'Fora do Prazo' : 'Dentro do Prazo', 'DIAS ATRASOS ÚTEIS': atraso,
+    'Entrega divergente?': (i.divergencias || []).length ? 'Sim' : 'Não', 'Divergência': (i.divergencias || []).join(', '),
+    'TRANSPORTADORA': nomeTransportadora(i), 'Região': REGIAO_UF[(uf || '').toUpperCase()] || '', 'UF': (uf || '').toUpperCase(), 'Cidade': cid || '',
+    'Motivos': o.motivo, 'Origem do motivo': o.origem, 'Marcador': [o.marcador, i.tentNoPrazo || i.tentNoPrazoSSW ? 'Tentativa no prazo' : '', i.entregueAposDesist ? 'Entregue após finalização pelo SAC' : ''].filter(Boolean).join(', '),
+    'Situação rastreio': (STATUS[i.status] || {}).label || '', 'Valor NF': i.valor ? Number(i.valor) : '',
+  };
+}
+let otifPub = null, otifT = null, otifEnviando = false; // otifPub: NF -> JSON já publicado (por mês)
+const otifChip = (t, tit) => { const el = document.getElementById('statusOtif'); el.textContent = 'OTIF: ' + t; if (tit) el.title = tit; };
+function agendarOtif(ms = 60000) { clearTimeout(otifT); otifT = setTimeout(publicarOtif, ms); }
+async function publicarOtif() {
+  if (!authOtif.currentUser || !baseCarregada || otifEnviando) return;
+  otifEnviando = true;
+  try {
+    const porMes = new Map();
+    for (const i of itens) {
+      const nf = String(nfNum(i.nf) || ''); if (!nf) continue;
+      const mes = String(i.emissao || '').slice(0, 7) || 'sem-data';
+      if (!porMes.has(mes)) porMes.set(mes, new Map());
+      const l = linhaOtif(i); porMes.get(mes).set(nf, l ? JSON.stringify(l) : null);
+    }
+    if (!otifPub) otifPub = new Map();
+    let grav = 0, rem = 0;
+    for (const [mes, nfs] of porMes) {
+      if (!otifPub.has(mes)) { const sn = await dbOtif.collection(COL_OTIF).doc(mes).get(); otifPub.set(mes, new Map(Object.entries((sn.exists && sn.data().nfs) || {}))); }
+      const pub = otifPub.get(mes), upd = {};
+      for (const [nf, js] of nfs) {
+        if (js === null) { if (pub.has(nf)) { upd[nf] = firebase.firestore.FieldValue.delete(); pub.delete(nf); rem++; } }
+        else if (pub.get(nf) !== js) { upd[nf] = js; pub.set(nf, js); grav++; }
+      }
+      const ks = Object.keys(upd);
+      for (let k = 0; k < ks.length; k += 3000) {
+        const parte = {}; for (const nf of ks.slice(k, k + 3000)) parte[nf] = upd[nf];
+        await dbOtif.collection(COL_OTIF).doc(mes).set({ mes, nfs: parte, atualizadoEm: firebase.firestore.FieldValue.serverTimestamp(), por: usuario ? usuario.email : '' }, { merge: true });
+      }
+    }
+    const tot = [...otifPub.values()].reduce((a, m) => a + m.size, 0);
+    otifChip('✓ ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), `Dashboard OTIF atualizado: ${grav} NF(s) enviadas, ${rem} retiradas. ${tot.toLocaleString('pt-BR')} NFs dos meses carregados no OTIF.\nRegra: ${REF_OTIF.rot}.`);
+  } catch (e) { console.warn('[OTIF]', e); otifChip('erro', 'Erro ao enviar para o OTIF: ' + e.message); otifPub = null; }
+  finally { otifEnviando = false; }
+}
+authOtif.onAuthStateChanged((u) => { if (u) { otifChip('conectado', 'Conectado ao Dashboard OTIF como ' + u.email); agendarOtif(5000); } else otifChip('conectar', 'Clique para conectar ao Dashboard OTIF (login Google @grupotbx.com.br)'); });
+document.getElementById('statusOtif').onclick = async () => {
+  if (authOtif.currentUser) { otifChip('enviando…'); clearTimeout(otifT); return publicarOtif(); }
+  const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ hd: DOMINIO_PERMITIDO, prompt: 'select_account' });
+  try { await authOtif.signInWithPopup(p); } catch (e) { toast('OTIF: ' + e.message, 8000); }
 };
 
 let toastT;
