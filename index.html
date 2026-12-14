@@ -413,6 +413,8 @@ const FINALIZACOES = [
   { k: 'sac_extravio', label: 'Extravio (SAC)', status: 'sac', pode: () => false },
   { k: 'sac_avaria', label: 'Avaria sem entrega (SAC)', status: 'sac', pode: () => false },
   { k: 'sac_atraso', label: 'Atraso na entrega — cliente cancelou (SAC)', status: 'sac', pode: () => false },
+  // automática: endereço/cadastro do cliente, insucesso na entrega, região não atendida, estorno indevido -> dentro do prazo
+  { k: 'sac_cliente', label: 'Finalizada pelo SAC — dentro do prazo (SAC)', status: 'sac', pode: () => false },
 ];
 const STATUS_FINALIZACAO = new Set(FINALIZACOES.map((f) => f.status));
 const statusDaFinalizacao = (r) => ((FINALIZACOES.find((f) => f.k === (r && r.tipo)) || FINALIZACOES[0]).status);
@@ -848,7 +850,7 @@ async function carregarBase() {
     unsubBase = col.where('atualizadoEm', '>', desde).onSnapshot({ includeMetadataChanges: true }, (snap) => {
       let mudou = false;
       snap.docChanges().forEach((ch) => { if (ch.type !== 'removed') { aplicarBalde(ch.doc); mudou = true; } });
-      if (!snap.metadata.fromCache) { baseCarregada = true; pronto(); }
+      if (!snap.metadata.fromCache) { baseCarregada = true; pronto(); if (sacRecruzarPend) recruzarSacTodas(); }
       const confirmouAgora = !snap.metadata.fromCache && !jaConfirmou; if (confirmouAgora) jaConfirmou = true;
       if (mudou || confirmouAgora) { reconstruirLista(); render(); if (detalheId && itensPorId.has(detalheId)) abrirDetalhe(detalheId, false); }
       atualizarStatusBase();
@@ -1682,10 +1684,21 @@ async function importarSac(arquivo) {
     }
     try { await db.collection(COL_IMPORT).add({ tipo: 'sac', em: firebase.firestore.FieldValue.serverTimestamp(), por: usuario.email, arquivos: [arquivo.name], linhas: lidas, tickets, nfs: porNF.size, cruzadasComPainel: noPainel }); } catch (e) { console.warn(e); }
     render(); if (atualizadas) salvar();
+    sacCruzadoEm = 'local'; recruzarSacTodas(); // reconsulta todas as NFs do painel na base do SAC
+    const novos = new Map(); for (const m of porNF.values()) for (const t of m.values()) if (motivoSacNovo(t._motivo)) novos.set(t._motivo, (novos.get(t._motivo) || 0) + 1);
+    if (novos.size) setTimeout(() => alert(`Atenção: ${novos.size} motivo(s) do SAC sem padronização OTIF.\nVerifique em qual padronização devem entrar (até lá aparecem no relatório como constam no SAC):\n\n${[...novos].map(([k, q]) => `• ${k} (${q} ticket(s))`).join('\n')}`), 300);
     toast(`SAC: ${tickets.toLocaleString('pt-BR')} ticket(s) de ${porNF.size.toLocaleString('pt-BR')} NF(s) salvos · ${noPainel.toLocaleString('pt-BR')} NF(s) no painel (${atualizadas.toLocaleString('pt-BR')} atualizada(s)).`, 9000);
   } catch (e) { console.error(e); toast('Erro ao importar a planilha do SAC: ' + e.message); }
 }
 // NFs que entram depois no painel: busca os tickets já salvos (uma leitura por faixa)
+// base do SAC atualizada (aqui ou em outro computador): reconsulta todas as NFs do painel
+let sacCruzadoEm = null, sacRecruzarPend = false;
+function recruzarSacTodas() {
+  if (!baseCarregada) { sacRecruzarPend = true; return; }
+  sacRecruzarPend = false;
+  for (const it of itens) delete it.sacVer;
+  cruzarSacPendentes(itens).catch((e) => console.warn('[SAC]', e));
+}
 async function cruzarSacPendentes(lista) {
   const alvo = (lista || itens).filter((it) => nfNum(it.nf) && !it.sacVer);
   if (!alvo.length) return;
@@ -1881,6 +1894,8 @@ function iniciarAuto() {
       sac: docs.find((x) => x.tipo === 'sac'),
     };
     mostrarInfoImport();
+    const emSac = ultImport.sac ? ultImport.sac.em.toMillis() : 0;
+    if (emSac && sacCruzadoEm !== emSac) { const primeira = sacCruzadoEm === null; const local = sacCruzadoEm === 'local'; sacCruzadoEm = emSac; if (!local || primeira) recruzarSacTodas(); }
   }, (e) => console.warn('[Importações]', e)); } catch (e) { console.warn('[Importações]', e); }
 }
 let ultImport = null;
@@ -2548,6 +2563,7 @@ function categoriaSac(m) {
   if (/extravio/.test(n)) return 'extravio';
   if (/avaria/.test(n)) return 'avaria';
   if (/atrasonaentrega/.test(n)) return 'atraso';
+  if (/^cnpj|^insucessonaentrega|regiaonaoatendida|^estornoindevido/.test(n)) return 'cliente';
   return 'outros';
 }
 const DIVERGENCIA = { arrependimento: 'Arrependimento de compra', defeito: 'Defeito de fabricação', erro_operacional: 'Erro operacional', avaria: 'Avaria' };
@@ -2562,17 +2578,53 @@ function regraTicket(it, t) {
   if (cat === 'defeito' || cat === 'erro_operacional') return { divergencia: DIVERGENCIA[cat] };
   if (recebeu) return DIVERGENCIA[cat] ? { divergencia: DIVERGENCIA[cat] } : {};
   if (cat === 'arrependimento') return { fin: 'desistencia_compra', data: 'ticket' };
-  if (cat === 'sinistro') return { fin: 'sac_sinistro', data: 'aposPrazo' };
-  if (cat === 'extravio') return parcial ? { marca: 'Extravio parcial' } : { fin: 'sac_extravio', data: 'aposPrazo' };
+  if (cat === 'sinistro') return { fin: 'sac_sinistro', data: 'ticket' };
+  if (cat === 'extravio') return parcial ? { marca: 'Extravio parcial' } : { fin: 'sac_extravio', data: 'ticket' };
   if (cat === 'avaria') return parcial ? { marca: 'Avaria parcial' } : { fin: 'sac_avaria', data: 'aposPrazo' };
   if (cat === 'atraso') return { fin: 'sac_atraso', data: 'ticket' };
+  if (cat === 'cliente') return { fin: 'sac_cliente', data: 'ticket' };
   return {};
+}
+// ===== Padronização OTIF dos motivos do SAC (usada só no relatório exportado; a tela mantém o motivo original) =====
+const PRAZO_FIXO_SAC = { desistencia_compra: 'dentro', sac_cliente: 'dentro', sac_sinistro: 'fora', sac_extravio: 'fora' };
+const MOTIVOS_SAC_CONHECIDOS = new Set([
+  'Arrependimento de compra - Desistência', 'Arrependimento de compra - Não atende a qualidade esperada', 'Arrependimento de compra - Devolução Agilizada ML',
+  'Defeito de fabricação GERAL - Empeno (encurvamento) OU Desnível', 'Defeito de fabricação GERAL - Risco OU Trinca', 'Defeito de fabricação VAB - Vazamento devido fissura',
+  'Defeito de fabricação DAC - Desumidificador parou de funcionar', 'Defeito de fabricação VAB - Água não para no sifão', 'Defeito de fabricação GERAL - Descascando ou Falha de acabamento',
+  'Defeito de fabricação GERAL - Mancha OU Oxidação (ferrugem)', 'Defeito de fabricação GERAL - Mau funcionamento componente / acessório', 'Defeito de fabricação VAB - Transbordamento por alta pressão',
+  'Defeito de fabricação GERAL - Amassado', 'Defeito de fabricação CAC | CBC | UAC - Problema na solda',
+  'CNPJ - Endereço divergente', 'CNPJ - Cadastro inválido', 'Transportadora - Avaria em transporte', 'Transportadora - Atraso na entrega', 'Transportadora - Extravio / Buscas',
+  'Transportadora - Região não atendida', 'Transportadora - Sinistro (Furto/roubo)', 'Erro operacional - Troca de modelo', 'Erro operacional - Falha no sistema', 'Erro operacional - Item fora de estoque',
+  'Insucesso na entrega - Erro endereço', 'Insucesso na entrega - Cliente ausente', 'Estorno Indevido - Estorno Indevido',
+].map(norm));
+const motivoSacNovo = (m) => !!String(m || '').trim() && !MOTIVOS_SAC_CONHECIDOS.has(norm(m));
+function motivoOtif(it, t) {
+  const m = String(t.m || '').trim(), cat = categoriaSac(m);
+  const ent = it.dataEntregaVis ? it.dataEntregaVis.slice(0, 10) : '';
+  const recebeu = !!(ent && (!t.d || ent <= t.d));
+  if (cat === 'arrependimento') return recebeu ? 'Arrependimento de compra' : 'Desistência de compra';
+  if (cat === 'defeito') return 'Defeito de Fabricação';
+  if (cat === 'avaria') return 'Avaria';
+  if (cat === 'extravio') return 'Extravio';
+  if (cat === 'sinistro') return 'Sinistro';
+  if (cat === 'atraso') return 'Atraso transportadora - cancelamento';
+  return m || '(sem motivo)'; // erro operacional, CNPJ, insucesso, região, estorno e motivos novos: como consta no relatório
+}
+// motivo OTIF da NF: o ticket que finalizou; senão o último ticket; sem SAC, a ocorrência da transportadora (com marcador)
+function otifDaNF(i) {
+  const ts = i.sacTickets || [];
+  if (ts.length) {
+    const t = (i.resolvido && i.resolvido.ticket && ts.find((x) => x.n === i.resolvido.ticket)) || ts[ts.length - 1];
+    return { motivo: motivoOtif(i, t), origem: 'SAC', marcador: '', novo: [...new Set(ts.map((x) => x.m).filter(motivoSacNovo))].join(' | ') };
+  }
+  const oc = tipoPendencia(i.ultPendencia) || ((i.status === 'ocorrencia' || i.status === 'devolucao') ? (i.ultOcorrencia || '') : '');
+  return oc ? { motivo: oc, origem: 'Transportadora', marcador: 'Sem ocorrência SAC — motivo da transportadora', novo: '' } : { motivo: '', origem: '', marcador: '', novo: '' };
 }
 const somarDias = (iso, n) => { const d = new Date(String(iso).slice(0, 10) + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
 // data de finalização: da solicitação; nas regras "após o prazo", se a solicitação ainda estiver no prazo, vale o dia seguinte ao prazo negociado
 function dataFinalizacao(i) {
   const r = i.resolvido; if (!r || !r.dataFinal) return '';
-  if (r.regraData !== 'aposPrazo' || !i.prazoNeg) return r.dataFinal;
+  if (r.tipo !== 'sac_avaria' || !i.prazoNeg) return r.dataFinal;
   const um = somarDias(i.prazoNeg, 1);
   return r.dataFinal > i.prazoNeg.slice(0, 10) ? r.dataFinal : um;
 }
@@ -2622,6 +2674,7 @@ function atualizarOpcoesSac() {
     ['__parcial', 'Avaria/Extravio parcial', q((i) => (i.sacMarcas || []).length)],
     ['__sacatraso', 'SAC em entrega com atraso', q((i) => i.sacEmAtraso)],
     ['__aposdesist', '⚠ Entregue após finalização pelo SAC', q((i) => i.entregueAposDesist)],
+    ['__novo', '⚠ Motivo SAC novo (sem padronização)', q((i) => (i.sacTickets || []).some((t) => motivoSacNovo(t.m)))],
     ...ops, ['__sem', '(sem ticket SAC)', visiveis.length - com]]);
 }
 function atualizarOpcoesPend() {
@@ -2644,6 +2697,8 @@ function situacaoPrazo(i, ref) {
   // não penaliza a transportadora -> dentro do prazo
   const st = STATUS_FINALIZACAO.has(i.status) ? (i.statusRastreio || '') : i.status;
   if ((st === 'devolucao' || st === 'devolvido' || i.emDevolucao) && (i.sacMotivos || []).some(ehDesistencia) && ref.data(i)) return 'dentro';
+  // finalizadas pelo SAC com resultado fixo (padronização OTIF)
+  if (STATUS_FINALIZACAO.has(i.status) && i.resolvido && PRAZO_FIXO_SAC[i.resolvido.tipo] && ref.data(i)) return PRAZO_FIXO_SAC[i.resolvido.tipo];
   if (STATUS_FINALIZACAO.has(i.status) && i.resolvido && i.resolvido.dataFinal) {
     // finalizada com data (ex.: desistência de compra na data da solicitação): compara a data de finalização com o prazo
     const d = ref.data(i); if (!d) return '';
@@ -2683,7 +2738,7 @@ function render() {
     if (per.de || per.ate) { const dRef = dataReferencia(i); if (dRef && per.de && dRef < per.de) return false; if (dRef && per.ate && dRef > per.ate) return false; }
     if (transp.size && !transp.has(grupoTransp(i))) return false;
     if (pend.size) { const t = tipoPendencia(i.ultPendencia); if (!(pend.has(t) || (t && pend.has('__qualquer')) || (!t && pend.has('__sem')))) return false; }
-    if (motSac.size) { const ms = i.sacMotivos || []; if (!(ms.some((m) => motSac.has(m)) || (ms.length && motSac.has('__qualquer')) || (!ms.length && motSac.has('__sem')) || (i.entregueAposDesist && motSac.has('__aposdesist')) || (i.ocSemSac && motSac.has('__ocsemsac')) || ((i.divergencias || []).length && motSac.has('__divergente')) || (i.resolvido && i.resolvido.auto && motSac.has('__fimsac')) || ((i.sacMarcas || []).length && motSac.has('__parcial')) || (i.sacEmAtraso && motSac.has('__sacatraso')))) return false; }
+    if (motSac.size) { const ms = i.sacMotivos || []; if (!(ms.some((m) => motSac.has(m)) || (ms.length && motSac.has('__qualquer')) || (!ms.length && motSac.has('__sem')) || (i.entregueAposDesist && motSac.has('__aposdesist')) || (i.ocSemSac && motSac.has('__ocsemsac')) || ((i.divergencias || []).length && motSac.has('__divergente')) || (i.resolvido && i.resolvido.auto && motSac.has('__fimsac')) || ((i.sacMarcas || []).length && motSac.has('__parcial')) || (i.sacEmAtraso && motSac.has('__sacatraso')) || (motSac.has('__novo') && (i.sacTickets || []).some((t) => motivoSacNovo(t.m))))) return false; }
     if (parado && !(i.diasParado != null && i.diasParado > parado)) return false;
     if (comAtraso) {
       if (filtroAtr === 'todas' && !(i.atraso > 0)) return false;
@@ -3059,15 +3114,32 @@ document.getElementById('btnAtualizarSel').onclick = async () => {
 document.getElementById('btnExportar').onclick = () => {
   const base = window.__filtrados || itens; // exporta o que está filtrado na tela
   if (!base.length) return toast('Nenhuma NF no filtro atual.');
+  const refX = REF_PRAZO[document.getElementById('filtroAtraso').value] || REF_PRAZO[''];
+  const otif = new Map(base.map((i) => [i, otifDaNF(i)]));
+  const sitX = (i) => ({ dentro: 'Dentro do prazo', fora: 'Fora do prazo' })[situacaoPrazo(i, refX)] || '';
   const linhas = base.map((i) => ({
     'NF': i.nf, 'Pedido': i.pedido, 'Chave NF-e': i.chave, 'Cliente': i.cliente, 'Destino': i.cidadeDestino,
     'Status': (STATUS[i.status] || {}).label, 'Data de entrega': fmtSoData(i.dataEntregaVis), 'Última pendência': i.ultPendencia || '', 'Descrição pendência': i.ultPendDescricao || '', 'Data última pendência': fmtSoData(i.ultPendData), 'Local pendência': i.ultPendLocal || '', 'Qtd. pendências': i.qtdPendencias || 0, 'Última ocorrência': i.ultOcorrencia || i.mensagem || '', 'Descrição': i.ultDescricao || '',
     'Data última ocorrência': fmtSoData(i.ultData), 'Local': i.ultLocal, 'Dias parado': i.diasParado ?? '', 'Dias em trânsito': i.diasTotal ?? '',
-    'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtSoData(i.emissao), 'Emissão CT-e': fmtSoData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtSoData(i.prevCliente), 'Prev. transportadora': fmtSoData(i.prevISO), 'Dias de atraso': i.atraso || '', 'Atraso cliente (dias, em aberto)': i.atrasoCliente || '', 'Data do pedido': fmtSoData(i.dataPedido), 'Saída da NF': fmtSoData(i.saidaNF), 'Entrada na expedição': fmtSoData(i.entradaExpedicao), 'Data do romaneio': fmtSoData(i.dataRomaneio), 'Nº do romaneio': i.nroRomaneio || '', 'CEP destino': i.cep || '', 'Prazo transportadora': fmtSoData(i.prazoNeg), 'Origem do prazo': i.prazoOrigem === 'ssw' ? 'Previsão SSW (' + i.prazoMotivo + ')' : i.prazoOrigem === 'tabela' ? 'Tabela negociada' : '', 'Prazo (dias úteis)': i.prazoDias ?? '', 'Tabela de prazo': i.prazoTabela || '', 'Atraso transportadora (dias)': i.atrasoTransp || '', 'Atraso pelo prazo SSW (dias)': i.atrasoSSW || '', '1ª tentativa de entrega': fmtSoData(i.tentativaEm), 'Tentativa no prazo': i.tentNoPrazo || i.tentNoPrazoSSW ? 'Sim' : '', 'Tickets SAC': (i.sacTickets || []).map((t) => t.n).join(', '), 'Entrega divergente': (i.divergencias || []).length ? 'Sim' : 'Não', 'Tipo de divergência': (i.divergencias || []).join(', '), 'Marcadores SAC': [...(i.sacMarcas || []), i.sacEmAtraso ? 'SAC em entrega com atraso' : '', i.ocSemSac ? 'Sem ocorrência SAC' : '', i.entregueAposDesist ? 'Entregue após finalização pelo SAC' : ''].filter(Boolean).join(', '), 'Data de finalização (efetiva)': fmtSoData(dataFinalizacao(i)), 'Motivo SAC (último)': (i.sacMotivos || []).slice(-1)[0] || '', 'Motivos SAC (todos)': [...new Set(i.sacMotivos || [])].join(' | '), 'Data ticket SAC (último)': fmtSoData((i.sacTickets || []).slice(-1)[0]?.d), 'Agendamento': i.agendamento ? fmtSoData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtSoData(i.consultadoEm), 'Finalização': i.resolvido ? ((FINALIZACOES.find((f) => f.k === i.resolvido.tipo) || {}).label || i.resolvido.tipo) : '', 'Finalizado por': i.resolvido?.por || '', 'Finalizado em': i.resolvido ? fmtSoData(i.resolvido.em) : '', 'Data de finalização': i.resolvido?.dataFinal ? fmtSoData(i.resolvido.dataFinal) : '', 'Entregue após desistência': i.entregueAposDesist ? 'Sim' : '', 'Obs. finalização': i.resolvido?.obs || '', 'Status do rastreio': i.resolvido && STATUS[i.statusRastreio] ? STATUS[i.statusRastreio].label : '',
+    'Transportadora': nomeTransportadora(i), 'CNPJ transportadora': i.cnpjTransp || '', 'Emissão NF': fmtSoData(i.emissao), 'Emissão CT-e': fmtSoData(i.emissaoCte), 'Valor NF': i.valor ? Number(i.valor) : '', 'Previsão Cliente': fmtSoData(i.prevCliente), 'Prev. transportadora': fmtSoData(i.prevISO), 'Dias de atraso': i.atraso || '', 'Atraso cliente (dias, em aberto)': i.atrasoCliente || '', 'Data do pedido': fmtSoData(i.dataPedido), 'Saída da NF': fmtSoData(i.saidaNF), 'Entrada na expedição': fmtSoData(i.entradaExpedicao), 'Data do romaneio': fmtSoData(i.dataRomaneio), 'Nº do romaneio': i.nroRomaneio || '', 'CEP destino': i.cep || '', 'Prazo transportadora': fmtSoData(i.prazoNeg), 'Origem do prazo': i.prazoOrigem === 'ssw' ? 'Previsão SSW (' + i.prazoMotivo + ')' : i.prazoOrigem === 'tabela' ? 'Tabela negociada' : '', 'Prazo (dias úteis)': i.prazoDias ?? '', 'Tabela de prazo': i.prazoTabela || '', 'Atraso transportadora (dias)': i.atrasoTransp || '', 'Atraso pelo prazo SSW (dias)': i.atrasoSSW || '', '1ª tentativa de entrega': fmtSoData(i.tentativaEm), 'Tentativa no prazo': i.tentNoPrazo || i.tentNoPrazoSSW ? 'Sim' : '', 'Tickets SAC': (i.sacTickets || []).map((t) => t.n).join(', '), 'Entrega divergente': (i.divergencias || []).length ? 'Sim' : 'Não', 'Tipo de divergência': (i.divergencias || []).join(', '), 'Marcadores SAC': [...(i.sacMarcas || []), i.sacEmAtraso ? 'SAC em entrega com atraso' : '', i.ocSemSac ? 'Sem ocorrência SAC' : '', i.entregueAposDesist ? 'Entregue após finalização pelo SAC' : ''].filter(Boolean).join(', '), 'Data de finalização (efetiva)': fmtSoData(dataFinalizacao(i)), 'Motivo SAC (último)': (i.sacMotivos || []).slice(-1)[0] || '', 'Motivos SAC (todos)': [...new Set(i.sacMotivos || [])].join(' | '), 'Data ticket SAC (último)': fmtSoData((i.sacTickets || []).slice(-1)[0]?.d), 'Motivo OTIF (padronizado)': otif.get(i).motivo, 'Origem do motivo OTIF': otif.get(i).origem, 'Marcador OTIF': otif.get(i).marcador, 'Motivo SAC sem padronização (verificar)': otif.get(i).novo, ['Prazo OTIF (' + refX.rot + ')']: sitX(i), 'Agendamento': i.agendamento ? fmtSoData(i.agendamento) : '', 'Comprovante': i.linkComprovante || '', 'Ocorrências recebidas do SSW': i.qtdWS || 0, 'Recebedor': i.recebedor || '', 'Consultado em': fmtSoData(i.consultadoEm), 'Finalização': i.resolvido ? ((FINALIZACOES.find((f) => f.k === i.resolvido.tipo) || {}).label || i.resolvido.tipo) : '', 'Finalizado por': i.resolvido?.por || '', 'Finalizado em': i.resolvido ? fmtSoData(i.resolvido.em) : '', 'Data de finalização': i.resolvido?.dataFinal ? fmtSoData(i.resolvido.dataFinal) : '', 'Entregue após desistência': i.entregueAposDesist ? 'Sim' : '', 'Obs. finalização': i.resolvido?.obs || '', 'Status do rastreio': i.resolvido && STATUS[i.statusRastreio] ? STATUS[i.statusRastreio].label : '',
   }));
   const ws = XLSX.utils.json_to_sheet(linhas);
   ws['!cols'] = Object.keys(linhas[0]).map((k) => ({ wch: Math.min(45, Math.max(10, k.length + 2, ...linhas.map((l) => String(l[k] ?? '').length))) }));
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Rastreio');
+  // resumo OTIF: motivo padronizado x dentro/fora do prazo
+  const res = new Map();
+  for (const i of base) {
+    const o = otif.get(i), k = (o.motivo || '(sem ocorrência)') + '\u0001' + (o.origem || '');
+    if (!res.has(k)) res.set(k, { 'Motivo OTIF (padronizado)': o.motivo || '(sem ocorrência)', 'Origem': o.origem || '', 'NFs': 0, 'Dentro do prazo': 0, 'Fora do prazo': 0, 'Sem referência de prazo': 0 });
+    const r = res.get(k); r.NFs++; const sx = situacaoPrazo(i, refX); if (sx === 'dentro') r['Dentro do prazo']++; else if (sx === 'fora') r['Fora do prazo']++; else r['Sem referência de prazo']++;
+  }
+  const resL = [...res.values()].sort((x, y) => y.NFs - x.NFs);
+  const tot = { 'Motivo OTIF (padronizado)': 'TOTAL', 'Origem': '', 'NFs': 0, 'Dentro do prazo': 0, 'Fora do prazo': 0, 'Sem referência de prazo': 0 };
+  for (const r of resL) for (const c of ['NFs', 'Dentro do prazo', 'Fora do prazo', 'Sem referência de prazo']) tot[c] += r[c];
+  resL.push(tot);
+  for (const r of resL) { const b2 = r['Dentro do prazo'] + r['Fora do prazo']; r['% dentro do prazo'] = b2 ? Math.round(r['Dentro do prazo'] / b2 * 1000) / 10 : ''; }
+  const wsR = XLSX.utils.json_to_sheet(resL); wsR['!cols'] = [{ wch: 48 }, { wch: 16 }, { wch: 8 }, { wch: 16 }, { wch: 14 }, { wch: 24 }, { wch: 18 }];
+  XLSX.utils.book_append_sheet(wb, wsR, 'Resumo OTIF');
   XLSX.writeFile(wb, `rastreio_ssw_${new Date().toISOString().slice(0, 10)}.xlsx`);
 };
 document.getElementById('btnConfig').onclick = () => { document.getElementById('cfgWorker').value = workerUrl(); document.getElementById('modalConfig').classList.remove('hidden'); verificarWorker(); };
