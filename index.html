@@ -3156,11 +3156,11 @@ document.getElementById('btnTestarWorker').onclick = async () => {
 /* ===================== INDICADOR OTIF =====================
    O painel alimenta o Dashboard OTIF (projeto Firebase indicador-otif): uma linha por NF, no mesmo formato
    das colunas que o dashboard lê. Só dados operacionais (sem nome, CPF ou endereço do cliente).
-   Coleção otif_baldes/{AAAA-MM} -> nfs.{NF} = JSON da linha. Grava só o que mudou.                        */
+   Coleção otif_baldes/{AAAA-MM}_{NF % 8} -> nfs.{NF} = JSON da linha. Grava só o que mudou.                        */
 const OTIF_CONFIG = { apiKey: 'AIzaSyAd6apCbhv2955yuJDsbxIrna-uTGuZk6A', authDomain: 'indicador-otif.firebaseapp.com', projectId: 'indicador-otif', storageBucket: 'indicador-otif.firebasestorage.app', messagingSenderId: '1013891499495', appId: '1:1013891499495:web:6a1b99138bf03d49db2942' };
 const appOtif = firebase.initializeApp(OTIF_CONFIG, 'otif');
 const authOtif = appOtif.auth(), dbOtif = appOtif.firestore();
-const COL_OTIF = 'otif_baldes';
+const COL_OTIF = 'otif_baldes', OTIF_PARTES = 8;
 const REGIAO_UF = { AC: 'Norte', AP: 'Norte', AM: 'Norte', PA: 'Norte', RO: 'Norte', RR: 'Norte', TO: 'Norte', AL: 'Nordeste', BA: 'Nordeste', CE: 'Nordeste', MA: 'Nordeste', PB: 'Nordeste', PE: 'Nordeste', PI: 'Nordeste', RN: 'Nordeste', SE: 'Nordeste', DF: 'Centro-Oeste', GO: 'Centro-Oeste', MT: 'Centro-Oeste', MS: 'Centro-Oeste', ES: 'Sudeste', MG: 'Sudeste', RJ: 'Sudeste', SP: 'Sudeste', PR: 'Sul', RS: 'Sul', SC: 'Sul' };
 const REF_OTIF = { rot: 'prazo negociado (planilha); sem tabela, previsão SSW', data: (i) => i.prazoNeg || i.prevISO };
 const isoLocal = (d) => { const p2 = (x) => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
@@ -3203,11 +3203,16 @@ async function publicarOtif() {
     const porMes = new Map();
     for (const i of itens) {
       const nf = String(nfNum(i.nf) || ''); if (!nf) continue;
-      const mes = String(i.emissao || '').slice(0, 7) || 'sem-data';
+      const mes = (String(i.emissao || '').slice(0, 7) || 'sem-data') + '_' + (Number(nf) % OTIF_PARTES); // 1 MB por documento: o mês é dividido em partes
       if (!porMes.has(mes)) porMes.set(mes, new Map());
       const l = linhaOtif(i); porMes.get(mes).set(nf, l ? JSON.stringify(l) : null);
     }
-    if (!otifPub) otifPub = new Map();
+    if (!otifPub) {
+      otifPub = new Map();
+      // documentos antigos (um por mês, sem partes) saem para não duplicar NFs no dashboard
+      const ant = await dbOtif.collection(COL_OTIF).get();
+      for (const d of ant.docs) if (!d.id.includes('_')) await d.ref.delete();
+    }
     let grav = 0, rem = 0;
     for (const [mes, nfs] of porMes) {
       if (!otifPub.has(mes)) { const sn = await dbOtif.collection(COL_OTIF).doc(mes).get(); otifPub.set(mes, new Map(Object.entries((sn.exists && sn.data().nfs) || {}))); }
