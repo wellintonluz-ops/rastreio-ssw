@@ -2742,7 +2742,7 @@ function situacaoPrazo(i, ref) {
   const st = STATUS_FINALIZACAO.has(i.status) ? (i.statusRastreio || '') : i.status;
   if ((st === 'devolucao' || st === 'devolvido' || i.emDevolucao) && (i.sacMotivos || []).some(ehDesistencia) && ref.data(i)) return 'dentro';
   // finalizadas pelo SAC com resultado fixo (padronização OTIF)
-  if (STATUS_FINALIZACAO.has(i.status) && i.resolvido && PRAZO_FIXO_SAC[i.resolvido.tipo] && ref.data(i)) return PRAZO_FIXO_SAC[i.resolvido.tipo];
+  if (STATUS_FINALIZACAO.has(i.status) && i.resolvido && PRAZO_FIXO_SAC[i.resolvido.tipo]) return PRAZO_FIXO_SAC[i.resolvido.tipo]; // resultado fixo, mesmo sem prazo negociado
   if (STATUS_FINALIZACAO.has(i.status) && i.resolvido && i.resolvido.dataFinal) {
     // finalizada com data (ex.: desistência de compra na data da solicitação): compara a data de finalização com o prazo
     const d = ref.data(i); if (!d) return '';
