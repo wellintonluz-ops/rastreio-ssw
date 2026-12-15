@@ -2658,13 +2658,15 @@ function divergenciaOtif(i) {
   const d = i.divergencias || []; if (!d.length) return '';
   return d.find((x) => /avaria|extravio|sinistro/i.test(x)) || d[d.length - 1];
 }
-function otifDaNF(i) {
-  const ts = i.sacTickets || [];
+function otifDaNF(i, ignorarSac = false) {
+  const ts = ignorarSac ? [] : (i.sacTickets || []);
   if (ts.length) {
     // mais de um ticket: a causa da transportadora (avaria, extravio, sinistro, atraso) vence; senão o que finalizou; senão o mais recente
     const transp = ts.filter((x) => CAUSA_TRANSP_SAC.includes(categoriaSac(x.m))).slice(-1)[0];
     const t = transp || (i.resolvido && i.resolvido.ticket && ts.find((x) => x.n === i.resolvido.ticket)) || ts[ts.length - 1];
-    return { motivo: motivoOtif(i, t), origem: 'SAC', marcador: '', novo: [...new Set(ts.map((x) => x.m).filter(motivoSacNovo))].join(' | ') };
+    // divergente: o ticket fala da mercadoria (defeito, erro operacional entregue, arrependimento após receber...) ou não tem motivo -> não explica atraso
+    const divergente = !String(t.m || '').trim() || !!regraTicket(i, t).divergencia;
+    return { motivo: motivoOtif(i, t), origem: 'SAC', marcador: '', divergente, novo: [...new Set(ts.map((x) => x.m).filter(motivoSacNovo))].join(' | ') };
   }
   const oc = tipoPendencia(i.ultPendencia) || ((i.status === 'ocorrencia' || i.status === 'devolucao' || i.status === 'devolvido') ? (i.ultOcorrencia || '') : '');
   // saída para entrega sem nenhum motivo anterior: também conta como atraso da transportadora
@@ -3254,7 +3256,9 @@ function linhaOtif(i) {
   if (!fim && (i.status === 'devolvido' || (STATUS_FINALIZACAO.has(i.status) && i.statusRastreio === 'devolvido'))) fim = String(i.ultData || '').slice(0, 10);
   const atraso = sit === 'fora' ? diasUteisEntre(lim, fim || isoLocal(new Date())) : 0;
   const [cid, uf] = String(i.cidadeDestino || '').split(' / ').map((x) => (x || '').trim());
-  const o = otifDaNF(i);
+  let o = otifDaNF(i);
+  // fora do prazo com ticket do SAC que é só divergência (ou sem motivo): o motivo do atraso vem da transportadora
+  if (sit === 'fora' && o.origem === 'SAC' && o.divergente) { const novo = o.novo; o = otifDaNF(i, true); o.novo = novo; o.marcador = 'Ticket do SAC é divergência — atraso pelo rastreio'; if (!o.origem) o.origem = 'Transportadora'; }
   // fora do prazo com motivo de tentativa de entrega da transportadora: no OTIF vira um motivo só
   if (sit === 'fora' && o.origem === 'Transportadora' && (/reentrega/.test(norm(o.motivo)) || RX_TENTATIVA.test(norm(o.motivo)))) o.motivo = 'Local de entrega não localizado'; // inclui reentrega autorizada
   // fora do prazo sem justificativa (sem motivo, saída/liberado para entrega, entrega/comprovante): atraso da transportadora
