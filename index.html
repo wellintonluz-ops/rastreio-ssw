@@ -3261,8 +3261,10 @@ function montarNomesOtif() {
   for (const [g, n] of otifNomes) otifNomes.set(g, nomeCurtoOtif(n));
 }
 const nomeOtif = (i) => otifNomes.get(grupoOtif(i)) || nomeCurtoOtif(limparNomeTransp(nomeTransportadora(i)));
+const RX_FORA_OTIF = /mercadolivre|mercadoenvio|ebazar|shop+e+|magalu|amazon|paccorreio|correios/;
 function linhaOtif(i) {
   if (!nfNum(i.nf) || ocultaNoPainel(i) || i.status === 'nao_expedido') return null;
+  if (RX_FORA_OTIF.test(norm(nomeTransportadora(i)))) return null; // marketplace: não é transportadora avaliada no OTIF
   const sit = situacaoPrazo(i, REF_OTIF); if (!sit) return null; // série 3, finalizada sem data ou sem data-limite
   const lim = String(REF_OTIF.data(i) || '').slice(0, 10);
   // data de "entrega" para o OTIF: entrega; finalização pelo SAC; ou conclusão da devolução
