@@ -3266,6 +3266,7 @@ function linhaOtif(i) {
   if (!nfNum(i.nf) || ocultaNoPainel(i) || i.status === 'nao_expedido') return null;
   // só NFs já expedidas (romaneio ou CT-e), inclusive as finalizadas pelo SAC
   if ((STATUS_FINALIZACAO.has(i.status) ? i.statusRastreio : i.status) === 'nao_expedido' || !(i.dataRomaneio || i.saidaNF || i.emissaoCte)) return null;
+  if (serieDaNF(i) === 3) return null; // série 3 não entra no OTIF
   if (RX_FORA_OTIF.test(norm(nomeTransportadora(i)))) return null; // marketplace: não é transportadora avaliada no OTIF
   const sit = situacaoPrazo(i, REF_OTIF); if (!sit) return null; // série 3, finalizada sem data ou sem data-limite
   const lim = String(REF_OTIF.data(i) || '').slice(0, 10);
@@ -3286,7 +3287,7 @@ function linhaOtif(i) {
     o.motivo = 'Atraso Transportadora'; o.origem = 'Transportadora';
   }
   return {
-    'Numero NF': String(nfNum(i.nf)), 'Pedido': i.pedido || '', 'Data Pedido': isoParaBR(i.dataPedido || i.emissao), 'Emissão NF': isoParaBR(i.emissao),
+    'Numero NF': String(nfNum(i.nf)), 'Série': serieDaNF(i) || '', 'Pedido': i.pedido || '', 'Data Pedido': isoParaBR(i.dataPedido || i.emissao), 'Emissão NF': isoParaBR(i.emissao),
     'Data expedição': isoParaBR(i.dataRomaneio || i.saidaNF || i.emissaoCte), 'Prazo transportadora': isoParaBR(lim), 'Origem do prazo': i.prazoOrigem === 'tabela' ? 'Tabela negociada' : 'Previsão SSW',
     'Data de entrega': isoParaBR(fim), 'Status Entrega': sit === 'fora' ? 'Fora do Prazo' : 'Dentro do Prazo', 'DIAS ATRASOS ÚTEIS': atraso,
     'Entrega divergente?': (i.divergencias || []).length ? 'Sim' : 'Não', 'Divergência': divergenciaOtif(i), // um motivo por NF
