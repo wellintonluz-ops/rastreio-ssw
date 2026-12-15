@@ -3234,12 +3234,12 @@ const NOMES_CURTOS_OTIF = [
   [/^oct/, 'OCT'], [/tempojusto/, 'Tempo Justo'], [/rodoligue/, 'Rodoligue'], [/uscargo/, 'US Cargo'],
 ];
 function nomeCurtoOtif(nome) {
-  const n = norm(nome); for (const [rx, curto] of NOMES_CURTOS_OTIF) if (rx.test(n)) return curto;
+  const n = norm(nome); for (const [rx, curto] of NOMES_CURTOS_OTIF) if (rx.test(n)) return curto.toUpperCase();
   // demais: tira termos genéricos e deixa até 2 palavras, com só a inicial maiúscula
   const p = String(nome || '').replace(/[-–.]/g, ' ').split(/\s+/)
     .filter((w) => w && !/^(transportes?|transportadora|log[ií]stica|logistic|cargas?|express|expresso|armaz[eé]m|e|de|do|da|dos|das|ltda|me|epp|eireli|s\/?a)$/i.test(w));
   const r = (p.length ? p : String(nome || '').split(/\s+/)).slice(0, 2).join(' ');
-  return r.length <= 4 ? r.toUpperCase() : r.toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase());
+  return r.toUpperCase();
 }
 // no OTIF, Rodoligue e US Cargo entram junto com a Tempo Justo (mesma tabela de prazo)
 const OTIF_TEMPO_JUSTO = 'R05726689';
