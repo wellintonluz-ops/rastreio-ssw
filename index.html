@@ -3264,6 +3264,8 @@ const nomeOtif = (i) => otifNomes.get(grupoOtif(i)) || nomeCurtoOtif(limparNomeT
 const RX_FORA_OTIF = /mercadolivre|mercadoenvio|ebazar|shop+e+|magalu|amazon|paccorreio|correios/;
 function linhaOtif(i) {
   if (!nfNum(i.nf) || ocultaNoPainel(i) || i.status === 'nao_expedido') return null;
+  // só NFs já expedidas (romaneio ou CT-e), inclusive as finalizadas pelo SAC
+  if ((STATUS_FINALIZACAO.has(i.status) ? i.statusRastreio : i.status) === 'nao_expedido' || !(i.dataRomaneio || i.saidaNF || i.emissaoCte)) return null;
   if (RX_FORA_OTIF.test(norm(nomeTransportadora(i)))) return null; // marketplace: não é transportadora avaliada no OTIF
   const sit = situacaoPrazo(i, REF_OTIF); if (!sit) return null; // série 3, finalizada sem data ou sem data-limite
   const lim = String(REF_OTIF.data(i) || '').slice(0, 10);
