@@ -2652,10 +2652,18 @@ function revalidarSacAtraso() {
   for (const i of lista) delete i.sacVer;
   cruzarSacPendentes(lista).catch((e) => console.warn('[SAC]', e));
 }
+const CAUSA_TRANSP_SAC = ['avaria', 'extravio', 'sinistro', 'atraso'];
+// uma divergência por NF: avaria/extravio da transportadora vencem; senão a do ticket mais recente
+function divergenciaOtif(i) {
+  const d = i.divergencias || []; if (!d.length) return '';
+  return d.find((x) => /avaria|extravio|sinistro/i.test(x)) || d[d.length - 1];
+}
 function otifDaNF(i) {
   const ts = i.sacTickets || [];
   if (ts.length) {
-    const t = (i.resolvido && i.resolvido.ticket && ts.find((x) => x.n === i.resolvido.ticket)) || ts[ts.length - 1];
+    // mais de um ticket: a causa da transportadora (avaria, extravio, sinistro, atraso) vence; senão o que finalizou; senão o mais recente
+    const transp = ts.filter((x) => CAUSA_TRANSP_SAC.includes(categoriaSac(x.m))).slice(-1)[0];
+    const t = transp || (i.resolvido && i.resolvido.ticket && ts.find((x) => x.n === i.resolvido.ticket)) || ts[ts.length - 1];
     return { motivo: motivoOtif(i, t), origem: 'SAC', marcador: '', novo: [...new Set(ts.map((x) => x.m).filter(motivoSacNovo))].join(' | ') };
   }
   const oc = tipoPendencia(i.ultPendencia) || ((i.status === 'ocorrencia' || i.status === 'devolucao' || i.status === 'devolvido') ? (i.ultOcorrencia || '') : '');
@@ -3258,7 +3266,7 @@ function linhaOtif(i) {
     'Numero NF': String(nfNum(i.nf)), 'Pedido': i.pedido || '', 'Data Pedido': isoParaBR(i.dataPedido || i.emissao), 'Emissão NF': isoParaBR(i.emissao),
     'Data expedição': isoParaBR(i.dataRomaneio || i.saidaNF || i.emissaoCte), 'Prazo transportadora': isoParaBR(lim), 'Origem do prazo': i.prazoOrigem === 'tabela' ? 'Tabela negociada' : 'Previsão SSW',
     'Data de entrega': isoParaBR(fim), 'Status Entrega': sit === 'fora' ? 'Fora do Prazo' : 'Dentro do Prazo', 'DIAS ATRASOS ÚTEIS': atraso,
-    'Entrega divergente?': (i.divergencias || []).length ? 'Sim' : 'Não', 'Divergência': (i.divergencias || []).slice(-1)[0] || '', // um motivo por NF: o do ticket mais recente
+    'Entrega divergente?': (i.divergencias || []).length ? 'Sim' : 'Não', 'Divergência': divergenciaOtif(i), // um motivo por NF
     'TRANSPORTADORA': nomeOtif(i), 'Região': REGIAO_UF[(uf || '').toUpperCase()] || '', 'UF': (uf || '').toUpperCase(), 'Cidade': cid || '',
     'Motivos': o.motivo, 'Origem do motivo': o.origem, 'Marcador': [o.marcador, i.tentNoPrazo || i.tentNoPrazoSSW ? 'Tentativa no prazo' : '', i.entregueAposDesist ? 'Entregue após finalização pelo SAC' : ''].filter(Boolean).join(', '),
     'Situação rastreio': (STATUS[i.status] || {}).label || '', 'Valor NF': i.valor ? Number(i.valor) : '',
